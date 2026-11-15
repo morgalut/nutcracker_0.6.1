@@ -1,0 +1,52 @@
+{
+ "fuzz_tool_args": {
+  "calls": 6000,
+  "unexpected": 0,
+  "seconds": 0.1
+ },
+ "fuzz_search_text": {
+  "queries": 2000,
+  "unexpected": 0,
+  "seconds": 0.4
+ },
+ "budget_overflow": {
+  "degraded_instead_of_raising": true,
+  "alert_raised": true,
+  "original_restorable": true,
+  "unshrinkable_raises_typed_error": true,
+  "usable_after": true,
+  "seconds": 0.0
+ },
+ "concurrent": {
+  "add": 2581,
+  "build": 192,
+  "search": 878,
+  "errors": 0,
+  "first_error": null,
+  "seconds": 3.0
+ },
+ "determinism": {
+  "same_view": true,
+  "same_search_order": true,
+  "same_after_save_load": true,
+  "seconds": 0.1
+ },
+ "save_load_corrupt": {
+  "loaded_silently": 0,
+  "typed_error": 300,
+  "other_exception": 0,
+  "seconds": 0.2
+ },
+ "injection_search": {
+  "found_before_quarantine": 3,
+  "found_after": 0,
+  "restore_refused": true,
+  "search_tool_clean": true,
+  "in_view_after": false,
+  "seconds": 0.0
+ },
+ "provider_mismatch": {
+  "all_valid": true,
+  "seconds": 0.0
+ }
+}

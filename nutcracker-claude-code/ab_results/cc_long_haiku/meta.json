@@ -1,0 +1,20 @@
+{
+  "model": "haiku",
+  "suite": "long",
+  "reps": 3,
+  "first_rep": 300,
+  "tasks": [
+    "long_haul"
+  ],
+  "claude_version": "2.1.325 (Claude Code)",
+  "plugin_version": "0.5.1",
+  "arms": {
+    "B": "/home/claude/nutcracker-claude-code"
+  },
+  "max_turns": 80,
+  "permission_mode": "acceptEdits",
+  "isolate": true,
+  "started": "2026-11-14T16:26:47",
+  "verdict_rule": "Aggregate results.jsonl into a paired A/B report (Markdown + JSON) with a pre-stated verdict rule.\n\nPairs: the same task and seed run once without the plugin (A) and once with it (B).\nVerdict (stated before any data):\n  PASS          valid pairs >= MIN_PAIRS, cost change 95% CI entirely below 0, and B loses at most\n                NONINF_MARGIN more pairs than it wins on task success (non-inferiority)\n  FAIL          the CI is entirely above 0, or B loses more than NONINF_MARGIN extra pairs on success\n  INCONCLUSIVE  anything else (too few pairs, CI crosses 0)",
+  "total_budget_usd": 0.4
+}

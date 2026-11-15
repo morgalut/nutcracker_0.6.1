@@ -1,0 +1,44 @@
+
+== Success by configuration (all questions; 95% bootstrap CI) ==
+A                    n=1200  success  66.7% [63.9,69.3]  cost     2072k  tool calls/q 0.00
+B                    n=1200  success   4.0% [ 2.9, 5.2]  cost     2592k  tool calls/q 0.00
+C                    n=1200  success  18.9% [16.8,21.2]  cost     1295k  tool calls/q 0.00
+D:legacy             n=1200  success  77.2% [74.8,79.5]  cost     1297k  tool calls/q 2.04
+D:keywords           n=1200  success  78.2% [75.8,80.5]  cost     1296k  tool calls/q 1.09
+D:keywords+cosine    n=1200  success  77.5% [75.0,79.8]  cost     1296k  tool calls/q 1.10
+D:all                n=1200  success  80.6% [78.3,82.8]  cost     1296k  tool calls/q 1.04
+D:all+embeddings(fake) n=1200  success  90.4% [88.8,92.1]  cost     1296k  tool calls/q 1.16
+
+== D success by query distance (L0 exact .. L3 vocabulary mismatch, L4 hop) ==
+L0: C= 19.1%  legacy=100.0%  keywords=100.0%  keywords+cosine=100.0%  all=100.0%  all+embeddings(fake)=100.0%  
+L1: C= 19.1%  legacy=100.0%  keywords=100.0%  keywords+cosine=100.0%  all=100.0%  all+embeddings(fake)=100.0%  
+L2: C= 19.1%  legacy=100.0%  keywords=100.0%  keywords+cosine=100.0%  all=100.0%  all+embeddings(fake)=100.0%  
+L3: C= 19.1%  legacy= 19.1%  keywords= 19.1%  keywords+cosine= 19.1%  all= 19.1%  all+embeddings(fake)= 60.1%  
+L4: C= 14.6%  legacy= 14.6%  keywords= 39.6%  keywords+cosine= 22.9%  all=100.0%  all+embeddings(fake)=100.0%  
+
+== Success by family (config C vs D:all) ==
+recall_user  truncation   0.0%   view-only 100.0%   +search/restore 100.0%
+recall_tool  truncation   0.0%   view-only   0.0%   +search/restore  75.0%
+recall_doc   truncation   0.0%   view-only   2.8%   +search/restore  75.7%
+distractors  truncation  25.0%   view-only  11.1%   +search/restore  77.8%
+correction   truncation   0.0%   view-only 100.0%   +search/restore 100.0%
+overflow     truncation   2.5%   view-only   1.7%   +search/restore  75.4%
+hop          truncation   0.0%   view-only  14.6%   +search/restore 100.0%
+
+== Retrieval rank of the evidence entry (questions whose answer was NOT in the view) ==
+legacy             n= 973 recall@1  23.9%  recall@5  23.9%  MRR 0.239
+keywords           n= 973 recall@1  67.6%  recall@5  73.3%  MRR 0.701
+keywords+cosine    n= 973 recall@1  68.4%  recall@5  72.5%  MRR 0.703
+all                n= 973 recall@1  68.3%  recall@5  76.3%  MRR 0.722
+all+embeddings(fake) n= 973 recall@1  72.8%  recall@5  93.9%  MRR 0.815
+
+  recall@1 by query distance:
+  L0: legacy=100.0% (n=233)  keywords= 97.4% (n=233)  keywords+cosine= 98.3% (n=233)  all= 98.3% (n=233)  all+embeddings(fake)= 98.7% (n=233)  
+  L1: legacy=  0.0% (n=233)  keywords= 88.0% (n=233)  keywords+cosine= 89.3% (n=233)  all= 89.3% (n=233)  all+embeddings(fake)= 88.4% (n=233)  
+  L2: legacy=  0.0% (n=233)  keywords= 97.0% (n=233)  keywords+cosine= 98.3% (n=233)  all= 97.9% (n=233)  all+embeddings(fake)= 97.0% (n=233)  
+  L3: legacy=  0.0% (n=233)  keywords=  0.0% (n=233)  keywords+cosine=  0.0% (n=233)  all=  0.0% (n=233)  all+embeddings(fake)= 19.7% (n=233)  
+  L4: legacy=  0.0% (n=41)  keywords=  0.0% (n=41)  keywords+cosine=  0.0% (n=41)  all=  0.0% (n=41)  all+embeddings(fake)=  0.0% (n=41)  
+
+build per turn: p50 4.64 ms  p95 12.81 ms  max 23.7 ms  (n=15712)
+builds that raised BudgetExceededError: 0 (over 15712 builds)
+full-history baseline exceeded the 200k window in 28 of 84 tasks

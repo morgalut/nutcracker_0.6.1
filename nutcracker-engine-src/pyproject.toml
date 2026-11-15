@@ -1,0 +1,119 @@
+
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "nutcracker-ai"
+version = "0.4.0"
+description = "Nutcracker: manage large LLM contexts without losing information or letting poisoned content spread. Rust core, sync and asyncio Python API; Anthropic and Google by default."
+readme = "README.md"
+requires-python = ">=3.10"
+
+# Core runtime dependencies.
+# Installed automatically with: pip install nutcracker-ai
+dependencies = [
+    "anthropic>=2.3,<3",
+    "google-genai>=2.33,<3",
+]
+
+license = "MIT"
+license-files = ["LICENSE"]
+
+keywords = [
+    "nutcracker",
+    "llm",
+    "context",
+    "context-window",
+    "agents",
+    "prompt-injection",
+    "memory",
+]
+
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: POSIX :: Linux",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+
+# Individual provider integrations
+openai = [
+    "openai>=1.0,<4",
+]
+
+# Memory integration
+mem0 = [
+    "mem0ai",
+]
+
+# Context compression integration
+llmlingua = [
+    "llmlingua",
+]
+
+# LlamaIndex integration
+llamaindex = [
+    "llama-index-core",
+]
+
+# LangChain integration
+langchain = [
+    "langchain-core>=0.3,<2",
+]
+
+# Hugging Face tokenizer integration
+huggingface = [
+    "tokenizers>=0.15,<1",
+]
+
+# OpenAI-compatible tokenizer integration
+tiktoken = [
+    "tiktoken",
+]
+
+# All optional runtime integrations.
+# Anthropic and Google are already core dependencies.
+all = [
+    "openai>=1.0,<4",
+    "mem0ai",
+    "llmlingua",
+    "llama-index-core",
+    "langchain-core>=0.3,<2",
+    "tokenizers>=0.15,<1",
+    "tiktoken",
+]
+
+# Test framework only
+test = [
+    "pytest>=8,<10",
+]
+
+# Full developer/test environment.
+# This includes every optional integration.
+dev = [
+    "pytest>=8,<10",
+    "openai>=1.0,<4",
+    "mem0ai",
+    "llmlingua",
+    "llama-index-core",
+    "langchain-core>=0.3,<2",
+    "tokenizers>=0.15,<1",
+    "tiktoken",
+]
+
+[tool.maturin]
+manifest-path = "crates/context-python/Cargo.toml"
+python-source = "python"
+module-name = "nutcracker_ai._core"
+features = ["pyo3/extension-module"]
+
+[tool.pytest.ini_options]
+testpaths = ["python/tests"]

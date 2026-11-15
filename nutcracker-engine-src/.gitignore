@@ -1,0 +1,9 @@
+target/
+dist/
+__pycache__/
+*.so
+*.pyd
+*.pyc
+.venv/
+.pytest_cache/
+.nutcracker-*.tmp

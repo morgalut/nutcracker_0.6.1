@@ -1,0 +1,21 @@
+{
+  "model": "claude-haiku-5-5",
+  "suite": "basic",
+  "reps": 2,
+  "tasks": [
+    "failing_test",
+    "log_incident",
+    "api_filter",
+    "config_needle",
+    "build_warning"
+  ],
+  "arms": [
+    "A",
+    "B",
+    "C"
+  ],
+  "budget": 20000,
+  "keep_last": 2,
+  "claude_version": "agent loop (no Claude Code)",
+  "plugin_version": "engine 0.4.0 + gist 0.5.0"
+}

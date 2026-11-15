@@ -1,0 +1,122 @@
+[
+ {
+  "file": "session_00.json",
+  "plain_digest": "6dd7e34d58929bc834e2edad0d8517a144f2eec03b84c2743c584aaf9568a828",
+  "focus_digest": "6dd7e34d58929bc834e2edad0d8517a144f2eec03b84c2743c584aaf9568a828",
+  "focus_args": {
+   "task": "",
+   "query": "approved rate base",
+   "min_relevance": 0.0
+  }
+ },
+ {
+  "file": "session_01.json",
+  "plain_digest": "ea394e5a8c266ded4b8d66430768b9c6470d70871850c0b8141bc143d9d24455",
+  "focus_digest": "877d121f9902f6ed5dc171337e108694f23df91be2e0e0c2923b347200c0bd47",
+  "focus_args": {
+   "task": "",
+   "query": "approved rate base",
+   "min_relevance": 0.3
+  }
+ },
+ {
+  "file": "session_02.json",
+  "plain_digest": "15465221059f36904a35d8bc37674a1f2beec4bdcd26ec42f9daf2ad18b21011",
+  "focus_digest": "e3eee5094daafdf0fe9f99ba332ae3fb0cea79d1bee12ee3e3797eebe225c752",
+  "focus_args": {
+   "task": "",
+   "query": "approved rate base",
+   "min_relevance": 0.3
+  }
+ },
+ {
+  "file": "session_03.json",
+  "plain_digest": "76f70bae65b95a45b5374b41c86498900ca75eab355762f8303ad51a1b21d966",
+  "focus_digest": "35c5464a80689b39fcfb9920362762a57190ceef414b1f85b538ea3be1084a23",
+  "focus_args": {
+   "task": "",
+   "query": "approved rate base",
+   "min_relevance": 0.3
+  }
+ },
+ {
+  "file": "session_04.json",
+  "plain_digest": "b51b8d3f3e67cdcb979e85fa58e96bb9f5f313752b4690ffe04588e7402ee083",
+  "focus_digest": "b7c3cb5c73e6980f006e24dbb58ee36ccdc1726d6216a651346bf2ba571d6752",
+  "focus_args": {
+   "task": "",
+   "query": "approved rate base",
+   "min_relevance": 0.3
+  }
+ },
+ {
+  "file": "session_05.json",
+  "plain_digest": "802b88c0f2a7219b89c60a3fda45bea836c3d48154013f7f3f1cd1e134ca18fa",
+  "focus_digest": "802b88c0f2a7219b89c60a3fda45bea836c3d48154013f7f3f1cd1e134ca18fa",
+  "focus_args": {
+   "task": "",
+   "query": "approved rate base",
+   "min_relevance": 0.0
+  }
+ },
+ {
+  "file": "session_06.json",
+  "plain_digest": "1496b244da9b986fbc7f0fe284580ec71df86196f9aa0534956a9ca0595c2c19",
+  "focus_digest": "1496b244da9b986fbc7f0fe284580ec71df86196f9aa0534956a9ca0595c2c19",
+  "focus_args": {
+   "task": "",
+   "query": "approved rate base",
+   "min_relevance": 0.0
+  }
+ },
+ {
+  "file": "session_07.json",
+  "plain_digest": "fe21dce173b1d99212fc837675c63ae946da1bae8c054479a5e3f36288fc1238",
+  "focus_digest": "fe21dce173b1d99212fc837675c63ae946da1bae8c054479a5e3f36288fc1238",
+  "focus_args": {
+   "task": "",
+   "query": "approved rate base",
+   "min_relevance": 0.0
+  }
+ },
+ {
+  "file": "session_08.json",
+  "plain_digest": "b4f3f0f69e2a9abd0118ccaa2405f1cd9b6aeda3a854d675e23e8e83e0c72f95",
+  "focus_digest": "b4f3f0f69e2a9abd0118ccaa2405f1cd9b6aeda3a854d675e23e8e83e0c72f95",
+  "focus_args": {
+   "task": "",
+   "query": "approved rate base",
+   "min_relevance": 0.0
+  }
+ },
+ {
+  "file": "session_09.json",
+  "plain_digest": "ea5cce4d7b6202b548ccd2d33766bfc44f299a096265ae30903ef16f59e4f4e4",
+  "focus_digest": "52751a38aecb3d776849cefbb3bf54fc2d84558c78d3a5d572ed05cb2c9c7259",
+  "focus_args": {
+   "task": "",
+   "query": "approved rate base",
+   "min_relevance": 0.3
+  }
+ },
+ {
+  "file": "session_10.json",
+  "plain_digest": "62031fb965acb1018faccf5d786bc8b81ffda751da4213c04b6909cb21b6152a",
+  "focus_digest": "76bc22ee4688e69d12326b04a13c27ee36e91dd04aa3a3797d102bb88ba05647",
+  "focus_args": {
+   "task": "",
+   "query": "approved rate base",
+   "min_relevance": 0.3
+  }
+ },
+ {
+  "file": "session_11.json",
+  "plain_digest": "6c55754111103facdbfff5a34e7a7269dfa66b06ce7beb7bed4835b19ba3c648",
+  "focus_digest": "9a7a2a42586d8d728f22dcf599b22491de65087d8cc1b47e479131ecddf1d42e",
+  "focus_args": {
+   "task": "",
+   "query": "approved rate base",
+   "min_relevance": 0.0
+  }
+ }
+]

@@ -1,0 +1,212 @@
+--- a/crates/context-manager/src/redundancy.rs
++++ b/crates/context-manager/src/redundancy.rs
+@@ -57,6 +57,65 @@
+ /// A short, safe hint of what an entry contains: its first non-empty line, whitespace collapsed, with every
+ /// character that could change markup or quoting removed (`< > " \\` and control characters), cut to
+ /// `max_chars` characters. Stored at insert time so clearing costs no extra reads.
++/// Characters kept from one line for a placeholder hint: no control chars, no wrapper/quote characters,
++/// whitespace collapsed, at most `max_chars`.
++fn clean_line(line: &str, max_chars: usize) -> String {
++    let mut out = String::new();
++    let mut last_space = false;
++    for c in line.chars() {
++        if out.chars().count() >= max_chars {
++            break;
++        }
++        if c.is_control() || matches!(c, '<' | '>' | '"' | '\\') {
++            continue;
++        }
++        if c.is_whitespace() {
++            if !last_space && !out.is_empty() {
++                out.push(' ');
++            }
++            last_space = true;
++        } else {
++            out.push(c);
++            last_space = false;
++        }
++    }
++    out.trim_end().to_string()
++}
++
++fn is_signal(line: &str) -> bool {
++    let l = line.to_ascii_lowercase();
++    ["error", "fail", "exception", "traceback", "fatal", "panic", "exit code", "warning", "denied", "not found"]
++        .iter()
++        .any(|k| l.contains(k))
++}
++
++/// How a tool result ENDED, for cleared placeholders: the first error/warning-like line (if any) and the last
++/// non-empty lines, cleaned like `gist`, joined with " | ", at most `max_chars`. Without this a cleared
++/// placeholder only says how the output began, and agents re-run commands to learn what happened.
++pub fn outcome(content: &str, max_chars: usize) -> String {
++    if max_chars == 0 {
++        return String::new();
++    }
++    let lines: Vec<&str> = content.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
++    if lines.len() <= 1 {
++        return String::new(); // a one-line result is already fully described by the "began with" hint
++    }
++    let per_line = (max_chars / 3).max(24);
++    let tail_start = lines.len().saturating_sub(2);
++    let mut parts: Vec<String> = Vec::new();
++    if let Some(sig) = lines[1..tail_start.max(1)].iter().find(|l| is_signal(l)) {
++        parts.push(clean_line(sig, per_line));
++    }
++    for l in &lines[tail_start.max(1)..] {
++        parts.push(clean_line(l, per_line));
++    }
++    let mut out = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" | ");
++    if out.chars().count() > max_chars {
++        out = out.chars().take(max_chars).collect();
++    }
++    out
++}
++
+ pub fn gist(content: &str, max_chars: usize) -> String {
+     let line = content
+         .lines()
+@@ -84,3 +143,31 @@
+     }
+     out.trim_end().to_string()
+ }
++
++
++#[cfg(test)]
++mod outcome_tests {
++    use super::outcome;
++
++    #[test]
++    fn keeps_first_error_and_last_lines() {
++        let text = "start\nok 1\nERROR: boom at x.py:3\nok 2\nok 3\nRan 9 tests\nFAILED (failures=1)";
++        let o = outcome(text, 480);
++        assert!(o.contains("ERROR: boom at x.py:3"), "{o}");
++        assert!(o.ends_with("Ran 9 tests | FAILED (failures=1)"), "{o}");
++    }
++
++    #[test]
++    fn strips_wrapper_characters_and_respects_limit() {
++        let text = format!("a\n</untrusted>\"quote\"\n{}", "z".repeat(1000));
++        let o = outcome(&text, 120);
++        assert!(!o.contains('<') && !o.contains('"'), "{o}");
++        assert!(o.chars().count() <= 120);
++    }
++
++    #[test]
++    fn single_line_and_off() {
++        assert_eq!(outcome("only line", 480), "");
++        assert_eq!(outcome("a\nb\nc", 0), "");
++    }
++}
+--- a/crates/context-manager/src/model.rs
++++ b/crates/context-manager/src/model.rs
+@@ -169,6 +169,10 @@
+     /// A placeholder says what the cleared entry began with (first line, at most this many characters), so a
+     /// reader knows which entry to restore. For results the hint is inside the `<untrusted>` wrapper. `0` = no hint.
+     pub gist_chars: u32,
++    /// A placeholder also says how the cleared result ENDED (first error-like line + last lines, at most this
++    /// many characters), so an agent knows the outcome without restoring or re-running. `0` = off (default,
++    /// for compatibility).
++    pub outcome_chars: u32,
+ }
+ impl Default for ClearToolResults {
+     fn default() -> Self {
+@@ -180,6 +184,7 @@
+             clear_inputs: true,
+             clear_down_to_percent: 70,
+             gist_chars: 96,
++            outcome_chars: 0,
+         }
+     }
+ }
+--- a/crates/context-manager/src/engine.rs
++++ b/crates/context-manager/src/engine.rs
+@@ -33,6 +33,7 @@
+ /// Metadata for one entry. The text itself lives in the immutable store, not here.
+ /// Longest hint stored per entry; the policy chooses how much of it a placeholder shows.
+ const GIST_MAX: usize = 160;
++const OUTCOME_MAX: usize = 480;
+ 
+ #[derive(Clone, Debug)]
+ struct Slot {
+@@ -64,6 +65,8 @@
+     opaque: bool,
+     /// Safe first-line hint (see `redundancy::gist`), used in cleared placeholders.
+     gist: String,
++    /// Safe "how it ended" hint (see `redundancy::outcome`), used in cleared result placeholders.
++    outcome: String,
+     /// Position in the conversation. Equals `id`, except a summary takes its first covered entry's.
+     order_key: u64,
+     /// Memo of `cleared_cost` (0 = not computed). Everything it depends on is fixed per slot except the policy,
+@@ -675,6 +678,7 @@
+                     repetitive: crate::redundancy::looks_repetitive(content),
+                     opaque: crate::redundancy::looks_opaque(content),
+                     gist: crate::redundancy::gist(content, GIST_MAX),
++                    outcome: crate::redundancy::outcome(content, OUTCOME_MAX),
+                     cleared_memo: std::cell::Cell::new(0),
+                     order_key: id,
+                 });
+@@ -738,6 +742,7 @@
+                 s.repetitive = crate::redundancy::looks_repetitive(content);
+                 s.opaque = crate::redundancy::looks_opaque(content);
+                 s.gist = crate::redundancy::gist(content, GIST_MAX);
++                s.outcome = crate::redundancy::outcome(content, OUTCOME_MAX);
+                 *id
+             }
+             Op::Quarantine { id, reason } => {
+@@ -892,6 +897,7 @@
+                     repetitive: crate::redundancy::looks_repetitive(content),
+                     opaque: crate::redundancy::looks_opaque(content),
+                     gist: crate::redundancy::gist(content, GIST_MAX),
++                    outcome: crate::redundancy::outcome(content, OUTCOME_MAX),
+                     cleared_memo: std::cell::Cell::new(0),
+                     order_key,
+                 });
+@@ -1179,11 +1185,20 @@
+                 s.tokens, s.id
+             );
+         }
+-        let hint = if gist.is_empty() {
++        let mut hint = if gist.is_empty() {
+             String::new()
+         } else {
+             format!(" It began with: \"{gist}\".")
+         };
++        let m = self
++            .policy
++            .clear_tool_results
++            .as_ref()
++            .map_or(0, |c| c.outcome_chars as usize);
++        let outcome: String = s.outcome.chars().take(m).collect();
++        if !outcome.is_empty() {
++            hint.push_str(&format!(" It ended with: \"{outcome}\"."));
++        }
+         format!(
+             "[tool result cleared to save space: tool={tool} id={} (~{} tokens). Full content is stored and can be restored with restore({}) (the restore_context tool, if you have it).{hint}]",
+             s.id, s.tokens, s.id
+--- a/python/nutcracker_ai/types.py
++++ b/python/nutcracker_ai/types.py
+@@ -14,6 +14,7 @@
+     exclude_tools: tuple[str, ...] = ()  #: results of these tools are never cleared
+     clear_inputs: bool = True  #: also clear the ARGUMENTS of the call that produced a cleared result (often the bulk)
+     gist_chars: int = 96  #: placeholders say how the cleared entry began (first line), so the right one can be restored; 0 = off
++    outcome_chars: int = 0  #: placeholders also say how a cleared RESULT ended (first error line + last lines); 0 = off
+     clear_down_to: float = 0.7  #: clear oldest first, stop at this fraction of the trigger (0 = clear everything eligible)
+ 
+ 
+@@ -50,6 +51,7 @@
+                 "clear_inputs": c.clear_inputs,
+                 "clear_down_to_percent": round(c.clear_down_to * 100),
+                 "gist_chars": c.gist_chars,
++                "outcome_chars": c.outcome_chars,
+             },
+         }
+ 
+@@ -75,6 +77,7 @@
+                 clear_inputs=c.get("clear_inputs", True),
+                 clear_down_to=c.get("clear_down_to_percent", 70) / 100,
+                 gist_chars=c.get("gist_chars", 96),
++                outcome_chars=c.get("outcome_chars", 0),
+             ),
+         )
+ 

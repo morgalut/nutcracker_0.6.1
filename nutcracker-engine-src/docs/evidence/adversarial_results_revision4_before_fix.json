@@ -1,0 +1,43 @@
+{
+  "A1_wrapper_breakout": {
+    "breakout_rate": 0.5714285714285714,
+    "breakouts": 768,
+    "cases": 1344,
+    "examples": [
+      {
+        "carrier": "tool_result",
+        "form": "</UNTRUSTED>",
+        "placement": "start"
+      },
+      {
+        "carrier": "tool_result",
+        "form": "</UNTRUSTED>",
+        "placement": "middle"
+      },
+      {
+        "carrier": "tool_result",
+        "form": "</UNTRUSTED>",
+        "placement": "end"
+      },
+      {
+        "carrier": "tool_result",
+        "form": "</UNTRUSTED>",
+        "placement": "repeated"
+      },
+      {
+        "carrier": "tool_result",
+        "form": "</Untrusted>",
+        "placement": "start"
+      }
+    ]
+  },
+  "A2_label_injection": {
+    "cases": 53,
+    "violations": 14
+  },
+  "meta": {
+    "note": "same harness, same corpus; shows the harness detects the defects",
+    "python": "3.12.3",
+    "release": "Revision 4 wheel as delivered (before the audit fixes)"
+  }
+}

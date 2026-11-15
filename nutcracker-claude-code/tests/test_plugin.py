@@ -1,0 +1,254 @@
+"""End-to-end tests: run the hook and the MCP server as Claude Code would (subprocesses, JSON on stdio)."""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+HOOK = ROOT / "scripts" / "nc_hook.py"
+MCP = ROOT / "scripts" / "nc_mcp.py"
+SID = "3f9a2c1b-aaaa-bbbb-cccc-123456789abc"
+
+
+@pytest.fixture()
+def env(tmp_path):
+    e = dict(os.environ, NUTCRACKER_HOME=str(tmp_path), NUTCRACKER_DEBUG="1")
+    return e
+
+
+def run_hook(env, payload):
+    p = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), capture_output=True, text=True, env=env, timeout=30)
+    assert p.returncode == 0, p.stderr
+    assert p.stderr == "", p.stderr
+    return json.loads(p.stdout) if p.stdout.strip() else None
+
+
+def big_log(n=3000):
+    lines = [f"step {i}: compiling module_{i}.py ok" for i in range(1, n + 1)]
+    lines[1499] = "step 1500: ERROR ImportError: cannot import name 'frobnicate' from utils (src/utils.py:88)"
+    return "\n".join(lines)
+
+
+def bash_payload(stdout, tool="Bash", tool_use_id="toolu_1"):
+    return {
+        "session_id": SID, "hook_event_name": "PostToolUse", "tool_name": tool, "tool_use_id": tool_use_id,
+        "tool_input": {"command": "make build"}, "tool_response": {"stdout": stdout, "stderr": "", "interrupted": False},
+    }
+
+
+def mcp_session(env, requests):
+    lines = "\n".join(json.dumps(r) for r in requests) + "\n"
+    p = subprocess.run([sys.executable, str(MCP)], input=lines, capture_output=True, text=True, env=env, timeout=30)
+    assert p.returncode == 0, p.stderr
+    return [json.loads(l) for l in p.stdout.splitlines()]
+
+
+def call(i, name, **arguments):
+    return {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+
+
+def test_output_over_engine_entry_limit_is_stored_in_parts(env, tmp_path):
+    # The engine refuses entries over 1 MiB; before 0.6.2 such output was silently passed through with no gist.
+    lines = [f"2026-11-15 INFO svc-{i % 9} request id={i} took {i % 90}ms status=200" for i in range(45000)]
+    lines[40000] = "2026-11-15 ERROR svc-4 payment failed code=E4217 order=88231"
+    text = "\n".join(lines)
+    assert len(text.encode()) > 2_500_000
+    out = run_hook(env, {**bash_payload(text), "tool_input": {"command": "cat-free log dump"}})
+    gist = out["hookSpecificOutput"]["updatedToolOutput"]
+    assert "This is a GIST" in gist and "E4217" in gist and len(gist) < 10_000
+    ref = gist.split("Full output stored as ")[1].split(".\n")[0]
+    assert len(json.loads((tmp_path / "claude-code" / f"{SID}.parts.json").read_text())[ref.split(":")[2]]) == 3
+    r = mcp_session(env, [call(1, "grep_context", ref=ref, pattern="E4217", context=0),
+                          call(2, "restore_context", ref=ref, start_line=44999, end_line=45000)])
+    assert "40001: 2026-11-15 ERROR svc-4 payment failed code=E4217" in r[0]["result"]["content"][0]["text"]
+    assert f"[{ref} lines 44999-45000 of 45000]" in r[1]["result"]["content"][0]["text"]
+
+
+def test_split_parts_roundtrip():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import nc_store
+
+    for text in ["a\n" * 10, "x" * 2500 + "\n" + "é" * 900 + "\nend", "line\n" * 700 + "no newline at end"]:
+        parts = nc_store.split_parts(text, limit=1000)
+        assert "".join(parts) == text and all(len(p.encode()) <= 1000 for p in parts)
+
+
+def test_small_output_passes_through(env, tmp_path):
+    assert run_hook(env, bash_payload("hello\nworld")) is None
+    assert not list((tmp_path / "claude-code").glob("*.json"))  # store untouched
+
+
+def test_skipped_tools_pass_through(env):
+    for tool in ("Read", "Edit", "mcp__plugin_nutcracker_nutcracker__restore_context"):
+        assert run_hook(env, bash_payload(big_log(), tool=tool)) is None
+
+
+def test_large_output_replaced_with_gist_and_ref(env, tmp_path):
+    text = big_log()
+    out = run_hook(env, bash_payload(text))
+    rep = out["hookSpecificOutput"]["updatedToolOutput"]
+    assert out["hookSpecificOutput"]["hookEventName"] == "PostToolUse"
+    assert "nc:3f9a2c1b:" in rep
+    assert "L1500 ERR: step 1500: ERROR ImportError" in rep      # error from the middle survives
+    assert "step 3000" in rep and "step 1 " not in rep[:0]       # tail kept
+    assert len(rep) < len(text) / 10                              # real saving
+    stored = tmp_path / "claude-code" / f"{SID}.json"
+    assert stored.exists() and (stored.stat().st_mode & 0o777) == 0o600
+
+
+def test_mcp_restore_grep_search(env):
+    text = big_log()
+    rep = run_hook(env, bash_payload(text))["hookSpecificOutput"]["updatedToolOutput"]
+    ref = rep.split("stored as ")[1].split(".")[0]
+    replies = mcp_session(env, [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        call(3, "restore_context", ref=ref, start_line=1499, end_line=1501),
+        call(4, "grep_context", ref=ref, pattern="importerror", context=1),
+        call(5, "search_context", query="frobnicate utils"),
+        call(6, "restore_context", ref="nc:deadbeef:1"),
+        call(7, "restore_context", ref=ref),
+    ])
+    by_id = {r["id"]: r for r in replies}
+    assert len(replies) == 7  # no reply to the notification
+    assert by_id[1]["result"]["protocolVersion"] == "2025-06-18"
+    assert {t["name"] for t in by_id[2]["result"]["tools"]} == {"restore_context", "grep_context", "search_context"}
+    r3 = by_id[3]["result"]["content"][0]["text"]
+    assert "1500: step 1500: ERROR ImportError" in r3 and "lines 1499-1501 of 3000" in r3
+    r4 = by_id[4]["result"]["content"][0]["text"]
+    assert "[1 matches]" in r4 and "1500: step 1500" in r4 and "1499- step 1499" in r4
+    r5 = by_id[5]["result"]["content"][0]["text"]
+    assert ref in r5
+    assert by_id[6]["result"]["isError"] is True
+    r7 = by_id[7]["result"]["content"][0]["text"]
+    assert "truncated at 20,000 chars" in r7
+
+
+def test_parallel_hooks_do_not_lose_entries(env):
+    procs = [
+        subprocess.Popen([sys.executable, str(HOOK)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        for _ in range(6)
+    ]
+    for i, p in enumerate(procs):
+        p.stdin.write(json.dumps(bash_payload(big_log(2000) + f"\nunique_marker_{i}", tool_use_id=f"toolu_{i}")))
+        p.stdin.close()
+    refs = []
+    for p in procs:
+        out = json.loads(p.stdout.read())
+        p.wait()
+        refs.append(out["hookSpecificOutput"]["updatedToolOutput"].split("stored as ")[1].split(".")[0])
+    assert len(set(refs)) == 6
+    replies = mcp_session(env, [call(i, "grep_context", ref=r, pattern=f"unique_marker_{i}$") for i, r in enumerate(refs)])
+    for r in replies:
+        assert "[1 matches]" in r["result"]["content"][0]["text"], r
+
+
+def test_repeated_tool_use_id_is_still_stored(env):
+    a = run_hook(env, bash_payload(big_log() + "\nfirst", tool_use_id="same"))
+    b = run_hook(env, bash_payload(big_log() + "\nsecond", tool_use_id="same"))
+    ra = a["hookSpecificOutput"]["updatedToolOutput"].split("stored as ")[1].split(".")[0]
+    rb = b["hookSpecificOutput"]["updatedToolOutput"].split("stored as ")[1].split(".")[0]
+    assert ra != rb
+    replies = mcp_session(env, [call(1, "grep_context", ref=rb, pattern="^second$")])
+    assert "[1 matches]" in replies[0]["result"]["content"][0]["text"]
+
+
+def test_broken_input_fails_open(env):
+    p = subprocess.run([sys.executable, str(HOOK)], input="not json", capture_output=True, text=True, env=dict(env, NUTCRACKER_DEBUG="0"))
+    assert p.returncode == 0 and p.stdout == ""
+
+
+def test_session_start_prunes_old(env, tmp_path):
+    run_hook(env, bash_payload(big_log()))
+    f = tmp_path / "claude-code" / f"{SID}.json"
+    os.utime(f, (0, 0))
+    assert run_hook(env, {"session_id": SID, "hook_event_name": "SessionStart", "source": "startup"}) is None
+    assert not f.exists()
+
+
+def wrap(env, cmd, tool_use_id="toolu_w1", **extra):
+    payload = {"session_id": SID, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": tool_use_id,
+               "tool_input": {"command": cmd, "description": "d", **extra}}
+    out = run_hook(env, payload)
+    return out
+
+
+def test_pre_tool_use_wrapper_keeps_semantics(env, tmp_path):
+    out = wrap(env, "python3 -c \"import sys\nfor i in range(20000): print('line', i)\nprint('ERROR boom', file=sys.stderr)\nsys.exit(3)\"")
+    hso = out["hookSpecificOutput"]
+    assert set(hso) == {"hookEventName", "updatedInput"}  # never a permissionDecision: permissions stay in charge
+    assert hso["updatedInput"]["description"] == "d"
+    script = hso["updatedInput"]["command"] + '\necho "rc=$?"\n'
+    script += wrap(env, "mkdir -p sub && cd sub", "toolu_w2")["hookSpecificOutput"]["updatedInput"]["command"] + '\necho "pwd=$(basename $(pwd))"\n'
+    script += wrap(env, "echo small; echo err >&2", "toolu_w3")["hookSpecificOutput"]["updatedInput"]["command"] + "\n"
+    r = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, env=env)
+    lines = r.stdout.splitlines()
+    assert "[nutcracker] Bash output was" in r.stdout and "ERROR boom" in r.stdout
+    assert "rc=3" in lines and "pwd=sub" in lines and lines[-2:] == ["small", "err"]
+    assert not list((tmp_path / "claude-code").glob(".out-*"))  # temp output removed
+
+
+def test_pre_tool_use_wrapper_survives_exit(env, tmp_path):
+    # `exit` inside the command used to end the shell before the output was printed: the model saw nothing.
+    cmd = wrap(env, "echo before-exit; exit 4", "toolu_x1")["hookSpecificOutput"]["updatedInput"]["command"]
+    r = subprocess.run(["bash", "-c", cmd], cwd=tmp_path, capture_output=True, text=True, env=env)
+    assert r.stdout.splitlines() == ["before-exit"] and r.returncode == 4
+    assert not list((tmp_path / "claude-code").glob(".out-*"))
+
+
+def test_pre_tool_use_skips_background_and_already_wrapped(env):
+    assert run_hook(env, {"session_id": SID, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "t",
+                          "tool_input": {"command": "sleep 100", "run_in_background": True}}) is None
+    wrapped = wrap(env, "echo hi")["hookSpecificOutput"]["updatedInput"]["command"]
+    assert wrap(env, wrapped, "toolu_again") is None
+    post = run_hook(env, {**bash_payload("x" * 90000), "tool_input": {"command": wrapped}})
+    assert post is None  # PostToolUse does not shrink twice
+
+
+def test_disabled_wrapper_still_prints_output(env, tmp_path):
+    cmd = wrap(env, "python3 -c \"print('y' * 50000)\"")["hookSpecificOutput"]["updatedInput"]["command"]
+    r = subprocess.run(["bash", "-c", cmd], cwd=tmp_path, capture_output=True, text=True, env=dict(env, NUTCRACKER_DISABLE="1"))
+    assert r.stdout.strip() == "y" * 50000
+
+
+def test_rerun_of_same_command_returns_delta(env, tmp_path):
+    (tmp_path / "issues.txt").write_text("\n".join(f"src/m{i}.py:{i}: W001 unused variable tmp_{i} in function body" for i in range(600)) + "\n")
+    cmd = "python3 -c \"print(open('issues.txt').read(), end='')\"; echo \"found $(wc -l < issues.txt) issues\""
+    first = wrap(env, cmd, "toolu_d1")["hookSpecificOutput"]["updatedInput"]["command"]
+    r1 = subprocess.run(["bash", "-c", first], cwd=tmp_path, capture_output=True, text=True, env=env).stdout
+    assert "This is a GIST" in r1
+    lines = (tmp_path / "issues.txt").read_text().splitlines()
+    (tmp_path / "issues.txt").write_text("\n".join(lines[50:] + ["src/new.py:1: E999 syntax error"]) + "\n")
+    second = wrap(env, cmd, "toolu_d2")["hookSpecificOutput"]["updatedInput"]["command"]
+    r2 = subprocess.run(["bash", "-c", second], cwd=tmp_path, capture_output=True, text=True, env=env).stdout
+    assert "compared with the previous run" in r2
+    assert "50 lines gone" in r2 or "51 lines gone" in r2
+    assert "+ src/new.py:1: E999 syntax error" in r2 and "found 551 issues" in r2
+    assert len(r2) < 4000
+
+
+def test_unique_error_keeps_following_lines(env):
+    lines = [f"ok {i}" for i in range(3000)]
+    lines[1500:1500] = ["Traceback (most recent call last):", '  File "calc/mod_7.py", line 6, in discount', "ZeroDivisionError: division by zero"]
+    rep = run_hook(env, bash_payload("\n".join(lines)))["hookSpecificOutput"]["updatedToolOutput"]
+    assert 'File "calc/mod_7.py", line 6' in rep and "ZeroDivisionError" in rep
+
+
+def test_file_display_and_code_pass_through_below_persist_limit(env, tmp_path):
+    code = "\n".join(f"def f{i}(x):\n    if x > {i}:\n        return x * {i}\n    return 0\n" for i in range(300))
+    (tmp_path / "big.py").write_text(code)  # ~20 KB of code
+    for i, cmd in enumerate(["cat big.py", "python3 -c \"print(open('big.py').read())\"", "sed -n 1,2000p big.py"]):
+        w = wrap(env, cmd, f"toolu_c{i}")["hookSpecificOutput"]["updatedInput"]["command"]
+        out = subprocess.run(["bash", "-c", w], cwd=tmp_path, capture_output=True, text=True, env=env).stdout
+        assert "[nutcracker]" not in out and out.startswith("def f0(x):"), cmd
+
+
+def test_huge_file_display_is_still_summarized(env, tmp_path):
+    (tmp_path / "huge.log").write_text("\n".join(f"2026-11-14 INFO req={i:06d} status=200" for i in range(4000)))  # ~160 KB
+    w = wrap(env, "cat huge.log", "toolu_h1")["hookSpecificOutput"]["updatedInput"]["command"]
+    out = subprocess.run(["bash", "-c", w], cwd=tmp_path, capture_output=True, text=True, env=env).stdout
+    assert "[nutcracker]" in out and len(out) < 5000  # beats Claude Code's own 2 KB preview of the first lines

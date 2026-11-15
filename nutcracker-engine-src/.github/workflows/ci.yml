@@ -1,0 +1,49 @@
+# NOT YET EXECUTED on GitHub (written and reviewed locally). The commands inside were each run locally on Linux.
+name: ci
+on:
+  pull_request:
+  push: { branches: [main] }
+permissions:
+  contents: read
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "rustfmt, clippy" }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --no-fail-fast
+  # PR-001: a clean checkout must work with exactly the documented steps (maturin develop, then pytest).
+  source-checkout:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: { python: ["3.10", "3.13"] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: pip install maturin pytest
+      - run: python tools/release_gate.py source
+      - run: maturin develop --release
+      - run: pytest -q
+      - run: python evals/adversarial.py --out "$RUNNER_TEMP/adversarial.json"
+  # The same tests against an INSTALLED wheel (no source tree on the path), for every supported Python.
+  installed-wheel:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: { python: ["3.10", "3.11", "3.12", "3.13"] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - uses: PyO3/maturin-action@v1
+        with: { args: --release --out dist, manylinux: auto }
+      - run: pip install pytest
+      - run: "pip install --find-links dist --only-binary=:all: nutcracker-ai openai langchain-core"
+      - run: |
+          cp -r python/tests "$RUNNER_TEMP/tests"
+          cd "$RUNNER_TEMP" && python -I -m pytest -q tests

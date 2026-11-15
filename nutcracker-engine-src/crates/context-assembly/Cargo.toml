@@ -1,0 +1,15 @@
+[package]
+name="context-assembly"
+version="0.1.0"
+edition="2021"
+license="MIT"
+
+[dependencies]
+context-domain={path="../context-domain"}
+context-auth={path="../context-auth"}
+thiserror="2"
+rustc-hash="2"
+
+[dev-dependencies]
+context-memory={path="../context-memory"}
+context-application={path="../context-application"}

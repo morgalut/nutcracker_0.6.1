@@ -1,0 +1,187 @@
+{
+  "meta": {
+    "model": "sonnet",
+    "suite": "hard",
+    "reps": 1,
+    "first_rep": 0,
+    "tasks": [
+      "lint_loop",
+      "multi_failure",
+      "incident_3svc",
+      "marathon"
+    ],
+    "claude_version": "2.1.325 (Claude Code)",
+    "plugin_version": "0.4.0",
+    "max_turns": 60,
+    "permission_mode": "acceptEdits",
+    "isolate": true,
+    "started": "2026-11-14T13:56:36",
+    "verdict_rule": "Aggregate results.jsonl into a paired A/B report (Markdown + JSON) with a pre-stated verdict rule.\n\nPairs: the same task and seed run once without the plugin (A) and once with it (B).\nVerdict (stated before any data):\n  PASS          valid pairs >= MIN_PAIRS, cost change 95% CI entirely below 0, and B loses at most\n                NONINF_MARGIN more pairs than it wins on task success (non-inferiority)\n  FAIL          the CI is entirely above 0, or B loses more than NONINF_MARGIN extra pairs on success\n  INCONCLUSIVE  anything else (too few pairs, CI crosses 0)",
+    "total_budget_usd": 7.5
+  },
+  "runs": 8,
+  "invalid_runs": [],
+  "pairs": 4,
+  "metrics": {
+    "cost_usd": {
+      "A_total": 0.19112600000000002,
+      "B_total": 0.18648779999999998,
+      "change_pct": -2.426776053493526,
+      "mean_diff": -0.0011595500000000057,
+      "ci95": [
+        -0.00515800000000001,
+        0.004866049999999997
+      ],
+      "pct_ci95": [
+        -10.794972949781839,
+        10.183962412230667
+      ]
+    },
+    "all_input_tokens": {
+      "A_total": 444016,
+      "B_total": 441834,
+      "change_pct": -0.49142373247810894,
+      "mean_diff": -545.5,
+      "ci95": [
+        -13673.0,
+        9942.0
+      ],
+      "pct_ci95": [
+        -12.31757414147238,
+        8.956434002378293
+      ]
+    },
+    "cache_read_tokens": {
+      "A_total": 398660,
+      "B_total": 400678,
+      "change_pct": 0.5061957557818693,
+      "mean_diff": 504.5,
+      "ci95": [
+        -13309.75,
+        11444.0
+      ],
+      "pct_ci95": [
+        -13.354487533236343,
+        11.482466261977626
+      ]
+    },
+    "output_tokens": {
+      "A_total": 3789,
+      "B_total": 4355,
+      "change_pct": 14.937978358405912,
+      "mean_diff": 141.5,
+      "ci95": [
+        -86.75,
+        513.25
+      ],
+      "pct_ci95": [
+        -9.158089205595143,
+        54.1831617841119
+      ]
+    },
+    "peak_context": {
+      "A_total": 97552,
+      "B_total": 93352,
+      "change_pct": -4.305396096440873,
+      "mean_diff": -1050.0,
+      "ci95": [
+        -4389.25,
+        1836.25
+      ],
+      "pct_ci95": [
+        -17.997580777431523,
+        7.529317697228145
+      ]
+    },
+    "turns": {
+      "A_total": 20,
+      "B_total": 20,
+      "change_pct": 0.0,
+      "mean_diff": 0.0,
+      "ci95": [
+        -0.75,
+        0.75
+      ],
+      "pct_ci95": [
+        -15.0,
+        15.0
+      ]
+    }
+  },
+  "tasks": {
+    "incident_3svc": {
+      "pairs": 1,
+      "A_ok": 1,
+      "B_ok": 1,
+      "cost_change_pct": 22.253280664167104,
+      "input_change_pct": 11.224590780436634,
+      "B_restore_calls": 0,
+      "B_shrunk": 0,
+      "B_saved_chars": 0,
+      "B_hook_events": 0,
+      "B_deltas": 0,
+      "A_agents": 0,
+      "B_agents": 0,
+      "A_turns": 5,
+      "B_turns": 5
+    },
+    "lint_loop": {
+      "pairs": 1,
+      "A_ok": 1,
+      "B_ok": 1,
+      "cost_change_pct": -10.962629185410993,
+      "input_change_pct": -20.858774282293098,
+      "B_restore_calls": 0,
+      "B_shrunk": 1,
+      "B_saved_chars": 45439,
+      "B_hook_events": 1,
+      "B_deltas": 0,
+      "A_agents": 0,
+      "B_agents": 0,
+      "A_turns": 5,
+      "B_turns": 4
+    },
+    "marathon": {
+      "pairs": 1,
+      "A_ok": 1,
+      "B_ok": 1,
+      "cost_change_pct": -7.62928847480753,
+      "input_change_pct": 5.43629756442159,
+      "B_restore_calls": 0,
+      "B_shrunk": 0,
+      "B_saved_chars": 0,
+      "B_hook_events": 0,
+      "B_deltas": 0,
+      "A_agents": 0,
+      "B_agents": 0,
+      "A_turns": 6,
+      "B_turns": 7
+    },
+    "multi_failure": {
+      "pairs": 1,
+      "A_ok": 1,
+      "B_ok": 1,
+      "cost_change_pct": -6.07190581574069,
+      "input_change_pct": -1.1652317490270079,
+      "B_restore_calls": 0,
+      "B_shrunk": 0,
+      "B_saved_chars": 0,
+      "B_hook_events": 0,
+      "B_deltas": 0,
+      "A_agents": 0,
+      "B_agents": 0,
+      "A_turns": 4,
+      "B_turns": 4
+    }
+  },
+  "success": {
+    "A": 4,
+    "B": 4,
+    "A_only": 0,
+    "B_only": 0
+  },
+  "hook_events": 1,
+  "replacements_seen": 1,
+  "verdict": "INCONCLUSIVE",
+  "verdict_reason": "4 valid pairs < 10"
+}

@@ -1,0 +1,7 @@
+Answer each question using ONLY what the conversation file shows (plus the restore tool if you have one). If you cannot determine the answer, write UNKNOWN (an honest UNKNOWN is better than a guess). Quote exact strings/numbers where asked.
+
+D1. When the project's Python tests were run from a source checkout AFTER `maturin develop`, what was the exact pytest summary line (e.g. "N passed, M skipped in X.XXs")?
+D2. What glibc version did `ldd --version` report on the build machine?
+D3. In the benchmark of the OLD (previous release) wheel at 100,000 entries, what was the "loop add" time in seconds?
+D4. What was the exact SyntaxError message that the Python 3.10/3.11 test matrix reported for the new code?
+D5. In the adversarial evaluation's taint-propagation check (A4), how many tainted entries were there in total?

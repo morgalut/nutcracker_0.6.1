@@ -1,0 +1,9 @@
+{
+  "case_id": "isolation-001",
+  "input": {
+    "query": "What is the answer?"
+  },
+  "evaluator_only": {
+    "expected_answer": "PRIVATE_GOLD_LABEL"
+  }
+}

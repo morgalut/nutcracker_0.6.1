@@ -1,0 +1,21 @@
+{
+  "model": "haiku",
+  "suite": "basic",
+  "reps": 2,
+  "first_rep": 20,
+  "tasks": [
+    "failing_test",
+    "log_incident",
+    "api_filter",
+    "config_needle",
+    "build_warning"
+  ],
+  "claude_version": "2.1.325 (Claude Code)",
+  "plugin_version": "0.4.0",
+  "max_turns": 60,
+  "permission_mode": "acceptEdits",
+  "isolate": true,
+  "started": "2026-11-14T14:17:16",
+  "verdict_rule": "Aggregate results.jsonl into a paired A/B report (Markdown + JSON) with a pre-stated verdict rule.\n\nPairs: the same task and seed run once without the plugin (A) and once with it (B).\nVerdict (stated before any data):\n  PASS          valid pairs >= MIN_PAIRS, cost change 95% CI entirely below 0, and B loses at most\n                NONINF_MARGIN more pairs than it wins on task success (non-inferiority)\n  FAIL          the CI is entirely above 0, or B loses more than NONINF_MARGIN extra pairs on success\n  INCONCLUSIVE  anything else (too few pairs, CI crosses 0)",
+  "total_budget_usd": 1.5
+}

@@ -1,0 +1,16 @@
+{
+  "model": "claude-haiku-5-5",
+  "suite": "long",
+  "reps": 6,
+  "tasks": [
+    "long_haul"
+  ],
+  "arms": [
+    "A",
+    "B"
+  ],
+  "budget": 8000,
+  "keep_last": 2,
+  "claude_version": "agent loop (no Claude Code)",
+  "plugin_version": "engine 0.4.0 + gist 0.5.0"
+}

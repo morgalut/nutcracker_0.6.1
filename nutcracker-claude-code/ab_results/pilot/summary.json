@@ -1,0 +1,176 @@
+{
+  "meta": {
+    "model": "sonnet",
+    "reps": 1,
+    "tasks": [
+      "failing_test",
+      "log_incident",
+      "api_filter",
+      "config_needle",
+      "build_warning"
+    ],
+    "claude_version": "2.1.325 (Claude Code)",
+    "plugin_version": "0.2.0",
+    "max_turns": 40,
+    "permission_mode": "acceptEdits",
+    "isolate": true,
+    "started": "2026-11-14T13:18:16",
+    "verdict_rule": "Aggregate results.jsonl into a paired A/B report (Markdown + JSON) with a pre-stated verdict rule.\n\nPairs: the same task and seed run once without the plugin (A) and once with it (B).\nVerdict (stated before any data):\n  PASS          valid pairs >= MIN_PAIRS, cost change 95% CI entirely below 0, and B loses at most\n                NONINF_MARGIN more pairs than it wins on task success (non-inferiority)\n  FAIL          the CI is entirely above 0, or B loses more than NONINF_MARGIN extra pairs on success\n  INCONCLUSIVE  anything else (too few pairs, CI crosses 0)"
+  },
+  "runs": 10,
+  "invalid_runs": [],
+  "pairs": 5,
+  "metrics": {
+    "cost_usd": {
+      "A_total": 0.1436937,
+      "B_total": 0.1419753,
+      "change_pct": -1.195877063503834,
+      "mean_diff": -0.0003436800000000004,
+      "ci95": [
+        -0.0008077800000000003,
+        0.00011415999999999788
+      ],
+      "pct_ci95": [
+        -2.8107704095586663,
+        0.39723383836590564
+      ]
+    },
+    "all_input_tokens": {
+      "A_total": 390049,
+      "B_total": 390241,
+      "change_pct": 0.049224584603472905,
+      "mean_diff": 38.4,
+      "ci95": [
+        -513.4,
+        383.4
+      ],
+      "pct_ci95": [
+        -0.6581224410266402,
+        0.4914767119002996
+      ]
+    },
+    "cache_read_tokens": {
+      "A_total": 354937,
+      "B_total": 355203,
+      "change_pct": 0.07494287718665565,
+      "mean_diff": 53.2,
+      "ci95": [
+        -322.0,
+        281.4
+      ],
+      "pct_ci95": [
+        -0.4536016250771264,
+        0.3964083766978366
+      ]
+    },
+    "output_tokens": {
+      "A_total": 2044,
+      "B_total": 1888,
+      "change_pct": -7.632093933463796,
+      "mean_diff": -31.2,
+      "ci95": [
+        -70.4,
+        3.4
+      ],
+      "pct_ci95": [
+        -17.22113502935421,
+        0.831702544031311
+      ]
+    },
+    "peak_context": {
+      "A_total": 100367,
+      "B_total": 100293,
+      "change_pct": -0.07372941305409149,
+      "mean_diff": -14.8,
+      "ci95": [
+        -199.4,
+        109.2
+      ],
+      "pct_ci95": [
+        -0.9933543893909352,
+        0.5440035071288372
+      ]
+    },
+    "turns": {
+      "A_total": 20,
+      "B_total": 20,
+      "change_pct": 0.0,
+      "mean_diff": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "pct_ci95": [
+        0.0,
+        0.0
+      ]
+    }
+  },
+  "tasks": {
+    "api_filter": {
+      "pairs": 1,
+      "A_ok": 1,
+      "B_ok": 1,
+      "cost_change_pct": -1.9356088270541503,
+      "input_change_pct": 0.37000017535553337,
+      "B_restore_calls": 0,
+      "B_shrunk": 0,
+      "B_saved_chars": 0,
+      "B_hook_events": 0
+    },
+    "build_warning": {
+      "pairs": 1,
+      "A_ok": 1,
+      "B_ok": 1,
+      "cost_change_pct": 0.5922991836961785,
+      "input_change_pct": 0.4252151568299547,
+      "B_restore_calls": 0,
+      "B_shrunk": 0,
+      "B_saved_chars": 27199,
+      "B_hook_events": 1
+    },
+    "config_needle": {
+      "pairs": 1,
+      "A_ok": 1,
+      "B_ok": 1,
+      "cost_change_pct": -3.1194083068639378,
+      "input_change_pct": 0.23233790011995709,
+      "B_restore_calls": 0,
+      "B_shrunk": 0,
+      "B_saved_chars": 27777,
+      "B_hook_events": 1
+    },
+    "failing_test": {
+      "pairs": 1,
+      "A_ok": 1,
+      "B_ok": 1,
+      "cost_change_pct": 1.2784558947360618,
+      "input_change_pct": 0.565572707225321,
+      "B_restore_calls": 0,
+      "B_shrunk": 0,
+      "B_saved_chars": 0,
+      "B_hook_events": 0
+    },
+    "log_incident": {
+      "pairs": 1,
+      "A_ok": 1,
+      "B_ok": 1,
+      "cost_change_pct": -2.8819348738542927,
+      "input_change_pct": -1.3423330663920985,
+      "B_restore_calls": 0,
+      "B_shrunk": 0,
+      "B_saved_chars": 0,
+      "B_hook_events": 0
+    }
+  },
+  "success": {
+    "A": 5,
+    "B": 5,
+    "A_only": 0,
+    "B_only": 0
+  },
+  "hook_events": 2,
+  "replacements_seen": 0,
+  "verdict": "INCONCLUSIVE",
+  "verdict_reason": "5 valid pairs < 10"
+}

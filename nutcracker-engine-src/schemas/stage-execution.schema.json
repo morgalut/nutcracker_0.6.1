@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StageExecutionRecord (M0 draft)",
+  "type": "object",
+  "required": [
+    "trace_id",
+    "span_id",
+    "stage",
+    "outcome"
+  ],
+  "properties": {
+    "trace_id": {
+      "type": "string"
+    },
+    "span_id": {
+      "type": "string"
+    },
+    "stage": {
+      "type": "string"
+    },
+    "outcome": {
+      "type": "string"
+    },
+    "selected_refs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "excluded_refs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": true
+}

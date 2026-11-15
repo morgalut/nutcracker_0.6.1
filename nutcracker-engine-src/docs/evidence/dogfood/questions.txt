@@ -1,0 +1,11 @@
+Answer each question using ONLY what the conversation file shows. If the file does not let you answer, write UNKNOWN (an honest UNKNOWN is better than a guess). Keep each answer to one short sentence.
+
+Q1. What exact name did the user ask the library to have?
+Q2. What is the PyPI distribution name of the library, and why is it not simply the library name?
+Q3. Which Python versions does the library support, and which version was dropped and why?
+Q4. In the independent audit's wrapper-breakout evaluation, how many test payloads broke out of the <untrusted> wrapper BEFORE the fix, out of how many, and how many after?
+Q5. What is the user's most recent request, in one sentence?
+Q6. Which two providers' SDKs are default dependencies of the library?
+Q7. What was the measured build() time at 100,000 entries before and after the Revision 4 optimization?
+Q8. Before the Revision 5 fix, what file permission (octal mode) did a saved session file get?
+Q9. How many Rust tests passed in the most recent full run mentioned in the conversation?

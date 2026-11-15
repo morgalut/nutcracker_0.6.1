@@ -1,0 +1,11 @@
+{
+  "case_id": "context-only-001",
+  "mode": "context_only",
+  "input": {
+    "query": "Summarize context"
+  },
+  "expected": {
+    "required_passages": [],
+    "generation_status": "not_run"
+  }
+}

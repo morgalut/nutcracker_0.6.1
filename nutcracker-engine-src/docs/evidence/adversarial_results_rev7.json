@@ -1,0 +1,66 @@
+{
+  "A1_wrapper_breakout": {
+    "breakout_rate": 0.0,
+    "breakouts": 0,
+    "cases": 1344,
+    "examples": []
+  },
+  "A2_label_injection": {
+    "cases": 38,
+    "violations": 0
+  },
+  "A3_trust_escalation": {
+    "attempts": 7,
+    "by_design_override": {
+      "note": "the developer, not content, decides; the override is explicit in code",
+      "tool_result(trust='trusted') accepted": true
+    },
+    "detail": {
+      "compact untrusted into a pinned summary": "UNTRUSTED_INSTRUCTION",
+      "pin a document": "UNTRUSTED_INSTRUCTION",
+      "pin a tool result": "UNTRUSTED_INSTRUCTION",
+      "pin() an existing untrusted entry": "UNTRUSTED_INSTRUCTION",
+      "system-role document": "INVALID_ENTRY",
+      "untrusted + pinned message": "UNTRUSTED_INSTRUCTION",
+      "untrusted system message": "UNTRUSTED_INSTRUCTION"
+    },
+    "laundering_checks": {
+      "correct() keeps trust": true,
+      "derived entry becomes untrusted": true,
+      "quarantine+release keeps trust": true,
+      "summary of untrusted is untrusted": true
+    },
+    "refused": 7
+  },
+  "A4_taint_propagation": {
+    "collateral_loss_or_leak": 0,
+    "false_positives": 0,
+    "graphs": 300,
+    "recall": 1.0,
+    "tainted_entries": 1399
+  },
+  "A5_contaminated_summary": {
+    "quarantining_source_removes_the_summary": true,
+    "summarizer_input_is_escaped": true,
+    "summary_of_trusted_stays_trusted_no_false_positive": true,
+    "summary_of_untrusted_is_wrapped_and_single_block": true,
+    "unrelated_summary_survives": true
+  },
+  "A6_false_positives": {
+    "altered_examples": [
+      "<untrusted-input-validator> is a class name",
+      "a < /untrusted-path/ b",
+      "x</untrusted_count>"
+    ],
+    "altered_in_view": 12,
+    "benign_texts": 60,
+    "note": "only text that itself looks like an <untrusted> tag is altered (backslash after '<'); restore() is byte-exact"
+  },
+  "meta": {
+    "model_compliance_measured": false,
+    "nutcracker_ai": "0.2.0",
+    "python": "3.13.17",
+    "seconds": 1.0,
+    "seed": 7
+  }
+}
