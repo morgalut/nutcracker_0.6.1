@@ -141,6 +141,8 @@ baseline, or lacked it in the plugin arm.
 | 0.4 | Haiku | basic + hard | 54 | +4.2% (−6.3%, +14.5%) | 54 / 54 | inconclusive |
 | **0.5** | **Sonnet** | basic + hard | 27 | **−6.0% (−10.7%, −1.7%)** | 27 / 27 | **pass** |
 | 0.5 | Haiku | basic + hard | 27 | +2.8% (−5.9%, +11.5%) | 27 / 27 | inconclusive |
+| **0.7.0 vs 0.6.1** | Haiku | huge (> 1 MiB) | 10 | **−13.5% (−28.6%, −1.1%)** | 10 / 10 | **pass** |
+| 0.7.0 vs none | Haiku | huge (> 1 MiB) | 10 | +1.6% (−15.5%, +17.4%) | 10 / 10 | inconclusive |
 
 v0.5 was the third confirmatory attempt and its changes were informed by earlier runs (stated in `PREREG_V05.md`),
 so its pass deserves less weight than a first-try pass; a fresh-seed replication is the next step. v0.6 adds the
