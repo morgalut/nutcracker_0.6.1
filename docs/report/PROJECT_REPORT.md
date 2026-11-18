@@ -513,6 +513,7 @@ Claude Code version, arms, budget) and `streams/` (complete session logs) — en
 | `make_proof_pdf.py` | Evidence PDF: lever chart, forest plot of CIs, tables, the release's case (reportlab + matplotlib, colour-blind-checked palette) |
 | `cases.py` | Reads session streams and turns them into step-by-step cases (what the model ran, what it saw, cost, turns) → `CASE_STUDIES.md` + PDF |
 | `project_index.py` | Builds `docs/report/CODE_INDEX.md` from the source; `--check` for CI |
+| `pnl.py` | Per-session profit and loss: pairs every session with its twin, counts cheaper/dearer, net spend change per lever and model → `docs/investors/` (JSON + 3 CSV); `--check` for CI |
 
 ### 8.3 GitHub Actions
 

@@ -1,0 +1,77 @@
+group,model,task,seed_rep,cost_without_usd,cost_with_usd,change_pct,result,solved_without,solved_with
+Plugin gists · Sonnet · basic,sonnet,api_filter,50,0.02537,0.02537,-0.0,cheaper,1,1
+Plugin gists · Sonnet · basic,sonnet,api_filter,51,0.02407,0.02546,5.8,dearer,1,1
+Plugin gists · Sonnet · basic,sonnet,api_filter,52,0.024,0.02465,2.7,dearer,1,1
+Plugin gists · Sonnet · basic,sonnet,build_warning,50,0.0385,0.02767,-28.1,cheaper,1,1
+Plugin gists · Sonnet · basic,sonnet,build_warning,51,0.04349,0.02854,-34.4,cheaper,1,1
+Plugin gists · Sonnet · basic,sonnet,build_warning,52,0.02723,0.02753,1.1,dearer,1,1
+Plugin gists · Sonnet · basic,sonnet,config_needle,50,0.02927,0.02969,1.4,dearer,1,1
+Plugin gists · Sonnet · basic,sonnet,config_needle,51,0.02943,0.03005,2.1,dearer,1,1
+Plugin gists · Sonnet · basic,sonnet,config_needle,52,0.03048,0.02951,-3.2,cheaper,1,1
+Plugin gists · Sonnet · basic,sonnet,failing_test,50,0.02728,0.02742,0.5,dearer,1,1
+Plugin gists · Sonnet · basic,sonnet,failing_test,51,0.02745,0.02832,3.2,dearer,1,1
+Plugin gists · Sonnet · basic,sonnet,failing_test,52,0.02775,0.02718,-2.0,cheaper,1,1
+Plugin gists · Sonnet · basic,sonnet,log_incident,50,0.02488,0.02687,8.0,dearer,1,1
+Plugin gists · Sonnet · basic,sonnet,log_incident,51,0.02686,0.02462,-8.4,cheaper,1,1
+Plugin gists · Sonnet · basic,sonnet,log_incident,52,0.02691,0.0271,0.7,dearer,1,1
+Plugin gists · Sonnet · hard,sonnet,incident_3svc,50,0.04727,0.04077,-13.8,cheaper,1,1
+Plugin gists · Sonnet · hard,sonnet,incident_3svc,51,0.04485,0.04997,11.4,dearer,1,1
+Plugin gists · Sonnet · hard,sonnet,incident_3svc,52,0.04735,0.03522,-25.6,cheaper,1,1
+Plugin gists · Sonnet · hard,sonnet,lint_loop,50,0.04535,0.04052,-10.7,cheaper,1,1
+Plugin gists · Sonnet · hard,sonnet,lint_loop,51,0.04172,0.03607,-13.5,cheaper,1,1
+Plugin gists · Sonnet · hard,sonnet,lint_loop,52,0.04159,0.0367,-11.8,cheaper,1,1
+Plugin gists · Sonnet · hard,sonnet,marathon,50,0.0658,0.06613,0.5,dearer,1,1
+Plugin gists · Sonnet · hard,sonnet,marathon,51,0.06543,0.06192,-5.4,cheaper,1,1
+Plugin gists · Sonnet · hard,sonnet,marathon,52,0.06194,0.06204,0.2,dearer,1,1
+Plugin gists · Sonnet · hard,sonnet,multi_failure,50,0.03686,0.03438,-6.7,cheaper,1,1
+Plugin gists · Sonnet · hard,sonnet,multi_failure,51,0.03496,0.03329,-4.8,cheaper,1,1
+Plugin gists · Sonnet · hard,sonnet,multi_failure,52,0.03726,0.0365,-2.0,cheaper,1,1
+Plugin gists · Haiku · basic,haiku,api_filter,50,0.00215,0.00223,4.0,dearer,1,1
+Plugin gists · Haiku · basic,haiku,api_filter,51,0.00243,0.00228,-6.3,cheaper,1,1
+Plugin gists · Haiku · basic,haiku,api_filter,52,0.00294,0.00206,-30.0,cheaper,1,1
+Plugin gists · Haiku · basic,haiku,build_warning,50,0.00273,0.00232,-15.0,cheaper,1,1
+Plugin gists · Haiku · basic,haiku,build_warning,51,0.00312,0.00259,-17.0,cheaper,1,1
+Plugin gists · Haiku · basic,haiku,build_warning,52,0.00272,0.00277,1.8,dearer,1,1
+Plugin gists · Haiku · basic,haiku,config_needle,50,0.00265,0.00443,66.8,dearer,1,1
+Plugin gists · Haiku · basic,haiku,config_needle,51,0.00274,0.00266,-3.0,cheaper,1,1
+Plugin gists · Haiku · basic,haiku,config_needle,52,0.00296,0.00279,-5.8,cheaper,1,1
+Plugin gists · Haiku · basic,haiku,failing_test,50,0.00221,0.00237,6.9,dearer,1,1
+Plugin gists · Haiku · basic,haiku,failing_test,51,0.00299,0.00236,-21.0,cheaper,1,1
+Plugin gists · Haiku · basic,haiku,failing_test,52,0.0025,0.00249,-0.2,cheaper,1,1
+Plugin gists · Haiku · basic,haiku,log_incident,50,0.00255,0.00417,63.6,dearer,1,1
+Plugin gists · Haiku · basic,haiku,log_incident,51,0.00238,0.00229,-3.8,cheaper,1,1
+Plugin gists · Haiku · basic,haiku,log_incident,52,0.003,0.00372,24.2,dearer,1,1
+Plugin gists · Haiku · hard,haiku,incident_3svc,50,0.00612,0.00393,-35.7,cheaper,1,1
+Plugin gists · Haiku · hard,haiku,incident_3svc,51,0.00471,0.00397,-15.8,cheaper,1,1
+Plugin gists · Haiku · hard,haiku,incident_3svc,52,0.00606,0.00802,32.3,dearer,1,1
+Plugin gists · Haiku · hard,haiku,lint_loop,50,0.00669,0.00625,-6.6,cheaper,1,1
+Plugin gists · Haiku · hard,haiku,lint_loop,51,0.00699,0.00606,-13.3,cheaper,1,1
+Plugin gists · Haiku · hard,haiku,lint_loop,52,0.00493,0.00616,25.0,dearer,1,1
+Plugin gists · Haiku · hard,haiku,marathon,50,0.00883,0.00915,3.6,dearer,1,1
+Plugin gists · Haiku · hard,haiku,marathon,51,0.00913,0.00964,5.6,dearer,1,1
+Plugin gists · Haiku · hard,haiku,marathon,52,0.00873,0.01072,22.8,dearer,1,1
+Plugin gists · Haiku · hard,haiku,multi_failure,50,0.00354,0.00296,-16.3,cheaper,1,1
+Plugin gists · Haiku · hard,haiku,multi_failure,51,0.00297,0.00368,23.8,dearer,1,1
+Plugin gists · Haiku · hard,haiku,multi_failure,52,0.00391,0.0037,-5.2,cheaper,1,1
+Plugin 0.7.0 · Haiku · output > 1 MiB,haiku,huge_incident,70,0.00517,0.00411,-20.6,cheaper,1,1
+Plugin 0.7.0 · Haiku · output > 1 MiB,haiku,huge_incident,71,0.00657,0.00427,-35.0,cheaper,1,1
+Plugin 0.7.0 · Haiku · output > 1 MiB,haiku,huge_incident,72,0.0041,0.00406,-0.9,cheaper,1,1
+Plugin 0.7.0 · Haiku · output > 1 MiB,haiku,huge_incident,73,0.00567,0.00706,24.6,dearer,1,1
+Plugin 0.7.0 · Haiku · output > 1 MiB,haiku,huge_incident,74,0.00424,0.00636,50.2,dearer,1,1
+Plugin 0.7.0 · Haiku · output > 1 MiB,haiku,huge_inventory,70,0.00347,0.00345,-0.3,cheaper,1,1
+Plugin 0.7.0 · Haiku · output > 1 MiB,haiku,huge_inventory,71,0.00339,0.00376,11.1,dearer,1,1
+Plugin 0.7.0 · Haiku · output > 1 MiB,haiku,huge_inventory,72,0.00359,0.00382,6.4,dearer,1,1
+Plugin 0.7.0 · Haiku · output > 1 MiB,haiku,huge_inventory,73,0.00342,0.00344,0.7,dearer,1,1
+Plugin 0.7.0 · Haiku · output > 1 MiB,haiku,huge_inventory,74,0.00356,0.0035,-1.5,cheaper,1,1
+Plugin 0.7.0 · Haiku · decoy tasks,haiku,quality_build_root,130,0.00469,0.00733,56.3,dearer,1,1
+Plugin 0.7.0 · Haiku · decoy tasks,haiku,quality_build_root,131,0.00529,0.00514,-2.9,cheaper,1,1
+Plugin 0.7.0 · Haiku · decoy tasks,haiku,quality_build_root,132,0.00512,0.00528,3.1,dearer,1,1
+Plugin 0.7.0 · Haiku · decoy tasks,haiku,quality_build_root,133,0.00551,0.00681,23.5,dearer,1,1
+Plugin 0.7.0 · Haiku · decoy tasks,haiku,quality_regression,130,0.00544,0.00605,11.2,dearer,1,1
+Plugin 0.7.0 · Haiku · decoy tasks,haiku,quality_regression,131,0.00586,0.0071,21.2,dearer,1,1
+Plugin 0.7.0 · Haiku · decoy tasks,haiku,quality_regression,132,0.00606,0.00513,-15.3,cheaper,1,1
+Plugin 0.7.0 · Haiku · decoy tasks,haiku,quality_regression,133,0.00545,0.00579,6.2,dearer,1,1
+Plugin 0.7.0 · Haiku · decoy tasks,haiku,quality_root_cause,130,0.00626,0.0045,-28.1,cheaper,1,1
+Plugin 0.7.0 · Haiku · decoy tasks,haiku,quality_root_cause,131,0.00605,0.00429,-29.2,cheaper,1,1
+Plugin 0.7.0 · Haiku · decoy tasks,haiku,quality_root_cause,132,0.00572,0.00626,9.3,dearer,1,1
+Plugin 0.7.0 · Haiku · decoy tasks,haiku,quality_root_cause,133,0.00597,0.01243,108.4,dearer,1,1

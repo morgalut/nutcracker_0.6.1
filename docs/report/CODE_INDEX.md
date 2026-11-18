@@ -5,7 +5,7 @@ it is out of date. It lists every file and, in every Python and Rust file, every
 struct, enum, trait and impl with its line number and the first line of its own docstring or doc comment.
 What each part is *for* and *why* it exists: [`PROJECT_REPORT.md`](PROJECT_REPORT.md).
 
-221 files, 1577 code items. Raw A/B run data (`nutcracker-claude-code/ab_results/`) is summarised
+226 files, 1584 code items. Raw A/B run data (`nutcracker-claude-code/ab_results/`) is summarised
 per run in `docs/evidence/EVIDENCE.md` instead of per file.
 
 ### repository root
@@ -13,7 +13,7 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
 - **`.gitignore`** (9 lines) — 9 lines
 - **`README.md`** (59 lines) — Nutcracker
 - **`VERSIONING.md`** (43 lines) — Versioning and releases
-- **`build.sh`** (96 lines) — Build Nutcracker end to end: compile engine -> test engine -> install -> test plugin -> validate -> zip.
+- **`build.sh`** (97 lines) — Build Nutcracker end to end: compile engine -> test engine -> install -> test plugin -> validate -> zip.
 
 ### `.claude-plugin/`
 
@@ -21,7 +21,7 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
 
 ### `.github/workflows/`
 
-- **`ci.yml`** (83 lines) — Every push to main and every pull request: repo checks, engine (Rust + Python), plugin tests on Linux and macOS.
+- **`ci.yml`** (85 lines) — Every push to main and every pull request: repo checks, engine (Rust + Python), plugin tests on Linux and macOS.
 - **`engine-release.yml`** (118 lines) — Publish the engine to PyPI so `pip install nutcracker-ai` (and /nutcracker:setup) works on every platform.
 - **`plugin-release.yml`** (40 lines) — Release the Claude Code plugin: tests, then a GitHub Release with the plugin zip and its changelog section.
 
@@ -32,6 +32,13 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
 ### `docs/feasibility/`
 
 - **`FEASIBILITY_REPORT.md`** (122 lines) — Feasibility report: Nutcracker for Claude Code
+
+### `docs/investors/`
+
+- **`all_groups.csv`** (22 lines) — 22 lines
+- **`plugin_sessions.csv`** (77 lines) — 77 lines
+- **`pnl.json`** (1630 lines) — 1630 lines
+- **`routing_sessions.csv`** (28 lines) — 28 lines
 
 ### `docs/presentations/`
 
@@ -47,7 +54,7 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
 
 ### `docs/report/`
 
-- **`PROJECT_REPORT.md`** (583 lines) — Nutcracker — complete project report
+- **`PROJECT_REPORT.md`** (584 lines) — Nutcracker — complete project report
 
 ### `nutcracker-claude-code/`
 
@@ -2007,6 +2014,14 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
   - L209 `footer()`
   - L218 `case_page()` — The release's case study (tools/cases.py, Case 1), same data and wording as CASE_STUDIES.md.
   - L229 `build()`
+- **`pnl.py`** (166 lines) — Profit-and-loss view of every paired session: does Nutcracker save money in EVERY session, or not?
+  - L55 `pairs()`
+  - L67 `routing_pairs()` — Same task and seed, no plugin, Sonnet vs Haiku (the /nutcracker:quick lever).
+  - L74 `summary()`
+  - L87 `sessions()`
+  - L94 `build()`
+  - L118 `csvs()` — The same data as three flat CSV files (for spreadsheets and the investor page).
+  - L144 `main()`
 - **`project_index.py`** (148 lines) — Generate docs/report/CODE_INDEX.md: every tracked file, and in every source file every function, class,
   - L26 `tracked()`
   - L32 `first_line()`
