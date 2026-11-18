@@ -1,0 +1,9 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+nutcracker-engine-src/target/
+nutcracker-engine-src/dist/
+nutcracker-claude-code/ab_runs/
+
+# build outputs: published via GitHub Releases / PyPI
+*.zip
