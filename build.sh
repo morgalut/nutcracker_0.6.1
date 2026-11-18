@@ -49,8 +49,21 @@ if [ "$SKIP_ENGINE" = 0 ]; then
   step "Engine: Python tests"
   (cd "$ENGINE" && "$PY" -m pytest -q python/tests) || fail "engine Python tests"
 
-  cp "$WHEEL" "$PLUGIN/engine_patch/"
-  echo "copied $(basename "$WHEEL") -> engine_patch/"
+  # Replace the bundled wheel only when its real contents changed (builds differ in SBOM/RECORD timestamps).
+  BUNDLED="$PLUGIN/engine_patch/$(basename "$WHEEL")"
+  if [ -f "$BUNDLED" ] && "$PY" - "$BUNDLED" "$WHEEL" <<'PYEOF'
+import hashlib, sys, zipfile
+def content(p):
+    z = zipfile.ZipFile(p)
+    return {n: hashlib.sha256(z.read(n)).hexdigest() for n in z.namelist() if "/sboms/" not in n and not n.endswith("/RECORD")}
+sys.exit(0 if content(sys.argv[1]) == content(sys.argv[2]) else 1)
+PYEOF
+  then
+    echo "engine_patch/ wheel unchanged (same contents)"
+  else
+    cp "$WHEEL" "$PLUGIN/engine_patch/"
+    echo "copied $(basename "$WHEEL") -> engine_patch/ (contents changed)"
+  fi
 fi
 
 step "Repo: versions agree, manifests parse, extras copy in sync"
