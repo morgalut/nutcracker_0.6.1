@@ -69,6 +69,7 @@ fi
 step "Repo: versions agree, manifests parse, extras copy in sync"
 "$PY" "$ROOT/tools/check_release.py" || fail "release checks (fix the listed items)"
 "$PY" "$ROOT/tools/evidence.py" --check || fail "evidence index out of date: run python tools/evidence.py"
+"$PY" "$ROOT/tools/project_index.py" --check || fail "code index out of date: run python tools/project_index.py"
 
 step "Plugin: tests"
 (cd "$PLUGIN" && "$PY" -m pytest -q tests) || fail "plugin tests"

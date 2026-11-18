@@ -14,6 +14,7 @@ numbers.
 
 All numbers: [`docs/evidence/EVIDENCE.md`](docs/evidence/EVIDENCE.md) (generated from raw data; CI fails if stale).
 What it means for the product: [`docs/feasibility/FEASIBILITY_REPORT.md`](docs/feasibility/FEASIBILITY_REPORT.md).
+Every part of the project explained, with the reasons: [`docs/report/PROJECT_REPORT.md`](docs/report/PROJECT_REPORT.md).
 
 ## Install (any Claude Code user)
 
@@ -36,7 +37,8 @@ docs/
   evidence/EVIDENCE.md            generated evidence index (tools/evidence.py)
   feasibility/                    feasibility report
   presentations/                  one deck per release tag (Marp Markdown)
-tools/                            check_release.py · bump_version.py · evidence.py
+  report/                         full project report (every part, and why) + generated code index
+tools/                            check_release.py · bump_version.py · evidence.py · cases.py · make_proof_pdf.py · project_index.py
 build.sh                          full local build: tests, checks, zip
 VERSIONING.md                     versions, tags, release checklist
 .github/workflows/                ci · plugin-release · engine-release
