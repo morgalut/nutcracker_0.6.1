@@ -84,9 +84,20 @@ fn clean_line(line: &str, max_chars: usize) -> String {
 
 fn is_signal(line: &str) -> bool {
     let l = line.to_ascii_lowercase();
-    ["error", "fail", "exception", "traceback", "fatal", "panic", "exit code", "warning", "denied", "not found"]
-        .iter()
-        .any(|k| l.contains(k))
+    [
+        "error",
+        "fail",
+        "exception",
+        "traceback",
+        "fatal",
+        "panic",
+        "exit code",
+        "warning",
+        "denied",
+        "not found",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
 }
 
 /// How a tool result ENDED, for cleared placeholders: the first error/warning-like line (if any) and the last
@@ -96,7 +107,11 @@ pub fn outcome(content: &str, max_chars: usize) -> String {
     if max_chars == 0 {
         return String::new();
     }
-    let lines: Vec<&str> = content.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<&str> = content
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
     if lines.len() <= 1 {
         return String::new(); // a one-line result is already fully described by the "began with" hint
     }
@@ -109,7 +124,11 @@ pub fn outcome(content: &str, max_chars: usize) -> String {
     for l in &lines[tail_start.max(1)..] {
         parts.push(clean_line(l, per_line));
     }
-    let mut out = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" | ");
+    let mut out = parts
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ");
     if out.chars().count() > max_chars {
         out = out.chars().take(max_chars).collect();
     }
@@ -144,14 +163,14 @@ pub fn gist(content: &str, max_chars: usize) -> String {
     out.trim_end().to_string()
 }
 
-
 #[cfg(test)]
 mod outcome_tests {
     use super::outcome;
 
     #[test]
     fn keeps_first_error_and_last_lines() {
-        let text = "start\nok 1\nERROR: boom at x.py:3\nok 2\nok 3\nRan 9 tests\nFAILED (failures=1)";
+        let text =
+            "start\nok 1\nERROR: boom at x.py:3\nok 2\nok 3\nRan 9 tests\nFAILED (failures=1)";
         let o = outcome(text, 480);
         assert!(o.contains("ERROR: boom at x.py:3"), "{o}");
         assert!(o.ends_with("Ran 9 tests | FAILED (failures=1)"), "{o}");

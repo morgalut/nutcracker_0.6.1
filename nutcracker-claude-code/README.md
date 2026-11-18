@@ -1,4 +1,4 @@
-# Nutcracker for Claude Code — v0.6.2
+# Nutcracker for Claude Code — v0.7.0
 
 A Claude Code plugin and test bench built on the Nutcracker context engine. It keeps large command output
 out of Claude's context, routes routine requests to a cheaper model, and comes with an A/B harness that
@@ -36,10 +36,13 @@ Each API call costs about $0.008 on Sonnet, so **the number of turns is the mult
 ## What's in the box
 
 ```
-.claude-plugin/plugin.json   plugin manifest (v0.6.2)
+.claude-plugin/plugin.json   plugin manifest (v0.7.0)
 hooks/hooks.json             PreToolUse (Bash wrapper), PostToolUse (other tools), SessionStart (cleanup)
 .mcp.json                    stdio MCP server: grep_context / restore_context / search_context
 commands/quick.md            /nutcracker:quick — run a routine request on Haiku
+commands/setup.md            /nutcracker:setup — one-time engine install
+scripts/run.sh               picks the Python with the engine (NUTCRACKER_PYTHON, setup venv, python3)
+scripts/setup.py             installs the engine into ~/.nutcracker/venv
 scripts/nc_hook.py           the hooks: wrap Bash, gist large output, deltas for reruns, stats
 scripts/nc_store.py          session store on the Nutcracker engine, refs, locking, gist, delta
 scripts/nc_mcp.py            dependency-free MCP server (JSON-RPC over stdio)
@@ -48,17 +51,38 @@ ab/                          A/B harness for real Claude Code sessions + agent-l
   PREREG.md  PREREG_HAIKU.md  PREREG_V05.md   test plans fixed before data
 engine_patch/                engine change: "how it ended" placeholders (patch for 0.4.0 + built wheel)
 extras/                      investigator subagent + a plugin variant that loads it (measured: not useful)
-tests/                       40 tests (hook, MCP server, harness, checkers, budget guard)
+tests/                       45 tests (hook, MCP server, harness, checkers, budget guard)
 ab_results/                  every report, results.jsonl and raw stream from every run
 ```
 
 ## Install
 
-```bash
-pip install nutcracker-ai                    # or the wheel in engine_patch/ (includes the engine change)
-claude --plugin-dir ./nutcracker-claude-code # Claude Code >= 2.1.121; checked on 2.1.325
+In Claude Code (terminal, desktop app or IDE):
 ```
-Use a specific interpreter with `export NUTCRACKER_PYTHON=/path/to/venv/bin/python`.
+/plugin marketplace add morgalut/nutcracker_0.6.1
+/plugin install nutcracker@nutcracker
+/nutcracker:setup
+```
+`/nutcracker:setup` runs once: it installs the engine into its own venv (`~/.nutcracker/venv`) and the plugin finds
+it from then on; no environment variables needed. Until it is done, each session starts with a notice (shown to you,
+not to the model) and the plugin stays out of the way. Restart Claude Code after setup so the MCP tools load.
+Updates: `claude plugin marketplace update nutcracker`.
+
+Needs Python 3.10+. Setup installs `nutcracker-ai` from PyPI, or the wheel bundled in `engine_patch/` (Linux x86_64).
+Other platforms before the engine is on PyPI: build it from `nutcracker-engine-src` (`pip install maturin &&
+maturin build --release`) and `pip install` the wheel into `~/.nutcracker/venv`.
+
+From a local checkout instead: `claude --plugin-dir ./nutcracker-claude-code`. Use a specific interpreter with
+`export NUTCRACKER_PYTHON=/path/to/python` (it wins over the setup venv).
+
+### Releasing (maintainers)
+
+| What | How |
+|---|---|
+| Local build + tests + zip | `./build.sh` at the repo root |
+| CI | `.github/workflows/ci.yml`: repo checks, engine Rust + Python, plugin tests on Linux and macOS |
+| Plugin release | bump `plugin.json` (both copies), `marketplace.json`, CHANGELOG; push tag `plugin-vX.Y.Z` -> GitHub Release with the zip |
+| Engine on PyPI | set up PyPI trusted publishing (steps at the top of `engine-release.yml`); push tag `engine-vX.Y.Z` -> wheels for Linux/macOS/Windows (x86 + ARM), tested, published |
 
 ## How the plugin works
 
@@ -102,7 +126,7 @@ python ab/run_ab.py --suite basic --model sonnet --reps 3 --total-budget-usd 2
 python ab/run_ab.py --suite hard --model haiku --reps 3 --arm C=extras/variant_with_agent
 python ab/report.py ab_runs/<dir> [more dirs] --out merged [--pair A,C]
 python ab/agentloop.py --model claude-haiku-5-5 --suite long --arms A,B --budget 8000 --out ab_runs/loop
-PYTHONPATH=<nutcracker_ai> python -m pytest -q tests               # 40 passed
+PYTHONPATH=<nutcracker_ai> python -m pytest -q tests               # 44 passed, 1 skipped offline
 ```
 Success is always checked by a script against the files the agent left; expected answers are kept outside the
 agent's directory. A run is excluded (and listed) if it crashed, hit an API error, had the plugin active in the
@@ -117,6 +141,8 @@ baseline, or lacked it in the plugin arm.
 | 0.4 | Haiku | basic + hard | 54 | +4.2% (−6.3%, +14.5%) | 54 / 54 | inconclusive |
 | **0.5** | **Sonnet** | basic + hard | 27 | **−6.0% (−10.7%, −1.7%)** | 27 / 27 | **pass** |
 | 0.5 | Haiku | basic + hard | 27 | +2.8% (−5.9%, +11.5%) | 27 / 27 | inconclusive |
+| **0.7.0 vs 0.6.1** | Haiku | huge (> 1 MiB) | 10 | **−13.5% (−28.6%, −1.1%)** | 10 / 10 | **pass** |
+| 0.7.0 vs none | Haiku | huge (> 1 MiB) | 10 | +1.6% (−15.5%, +17.4%) | 10 / 10 | inconclusive |
 
 v0.5 was the third confirmatory attempt and its changes were informed by earlier runs (stated in `PREREG_V05.md`),
 so its pass deserves less weight than a first-try pass; a fresh-seed replication is the next step. v0.6 adds the
