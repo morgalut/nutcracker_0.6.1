@@ -4,7 +4,7 @@
     python tools/release_gate.py source            # repository checks
     python tools/release_gate.py artifacts dist/   # built wheels and sdist
 
-Exit code 0 = pass, 1 = fail. Used by .github/workflows/release.yml; `publish` depends on it.
+Exit code 0 = pass, 1 = fail. Used by the repo-root .github/workflows/engine-release.yml; `publish` depends on it.
 """
 from __future__ import annotations
 
