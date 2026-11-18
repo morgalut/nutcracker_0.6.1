@@ -332,8 +332,9 @@ def suites() -> dict:
     from ab.tasks_hard import HARD_TASKS
     from ab.tasks_huge import HUGE_TASKS
     from ab.tasks_long import LONG_TASKS
+    from ab.tasks_quality import QUALITY_TASKS
 
-    return {"basic": TASKS, "hard": HARD_TASKS, "long": LONG_TASKS, "huge": HUGE_TASKS}
+    return {"basic": TASKS, "hard": HARD_TASKS, "long": LONG_TASKS, "huge": HUGE_TASKS, "quality": QUALITY_TASKS}
 
 
 def find_task(name: str) -> Task:
