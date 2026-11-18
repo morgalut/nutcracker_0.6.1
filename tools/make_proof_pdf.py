@@ -215,6 +215,16 @@ def footer(canvas, doc):
     canvas.restoreState()
 
 
+def case_page() -> list:
+    """The release's case study (tools/cases.py, Case 1), same data and wording as CASE_STUDIES.md."""
+    import cases
+
+    c = cases.cases()[0]
+    return [Paragraph("Case study: one real session per arm, step by step", S["sub"]), *cases.case_flowables(c, S, table),
+            Paragraph("All four cases: docs/presentations/plugin-v%s/CASE_STUDIES.md (and case-studies-v%s.pdf)."
+                      % (PLUGIN_VERSION, PLUGIN_VERSION), S["small"])]
+
+
 # ------------------------------------------------------------------ document
 def build(out: Path) -> None:
     n = numbers()
@@ -282,6 +292,8 @@ def build(out: Path) -> None:
               [46, 52, 22, 20, 34]),
         P("Reading: the fix measurably improved the plugin on huge output and brought it back to parity with no plugin, not "
           "below it; Haiku usually filters huge output itself, so the gist fired in 3 of 10 sessions. Haiku only.", "small"),
+        PageBreak(),
+        *case_page(),
         PageBreak(),
         P("4. Proof that it works for a new user (live, fresh project, 2026-11-15)", "h1"),
         table([["step", "observed"],

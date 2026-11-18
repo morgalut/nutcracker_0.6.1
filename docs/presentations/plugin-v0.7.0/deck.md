@@ -61,6 +61,30 @@ Claude Code 2.1.325, synthetic coding/ops tasks, Linux
 
 ---
 
+## Case: a 4.2 MB log, three ways
+
+Same task, same seed (first seed of the pre-registered run), Haiku · `v07_huge_haiku`, rep 70
+
+| | cost | turns | what the model saw first |
+|---|---|---|---|
+| No plugin | $0.0052 | 7 | Claude Code's 2 KB preview → 4 Grep calls on the saved file |
+| Plugin 0.6.1 | $0.0067 | 5 | it cut the output to 20,000 chars itself, then re-ran the command |
+| **Plugin 0.7.0** | **$0.0041** | **4** | **a gist that already held the failing request, its upstream and the 500 line** |
+
+All three solved it. Step-by-step traces: `CASE_STUDIES.md`
+
+---
+
+## Case: what it shows, and what it doesn't
+
+- The gist put the answer in front of the model on the **first** result → fewest turns
+- The model still **re-ran the command** to confirm, instead of trusting the gist or using `grep_context`
+  → the next saving is getting models to use what the gist already shows
+- The gist fired in **3 of 5** seeds; in the other two 0.7.0 cost *more* than no plugin
+- That is why the claim is the pre-registered average (**−13.5% vs 0.6.1, PASS**), not this one session
+
+---
+
 ## What did not work
 
 - **Plugin gists on Haiku**: +2.8% (CI −5.9 … +11.5), no saving shown
