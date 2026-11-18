@@ -1,5 +1,5 @@
 # Nutcracker — Final Report (Revision 5, after the independent audit)
-Date: 2026-10-27 · Package: `nutcracker-ai` 0.2.0 · Details: `docs/implementation/REVISION_5.md` · Evidence: `docs/evidence/`
+Date: 2026-10-27 · Package: `nutcracker-ai` 0.2.0 · Details: REVISION_5 (in git history) · Evidence: `docs/evidence/`
 
 ## 0. Revision 5 in brief
 The audit's release decision (**HOLD**) is right and stays. Of its eight proposed PRs, six are implemented and measured here (PR-001, 002 [pending license review], 003 [workflow written, never run on GitHub], 004, 007, 008), PR-006 is implemented for structural controls, and PR-005 (live providers) has an opt-in harness that has **not** been run.
@@ -11,7 +11,7 @@ Verified here: Rust tests/fmt/clippy, Python tests on 3.10–3.13 from installed
 (Revision 4 report follows.)
 
 # Nutcracker — Final Report (Revision 4)
-Date: 2026-10-27 · Package: `nutcracker-ai` 0.1.0 (`import nutcracker_ai`) · Evidence: `docs/implementation/REVISION_4.md`
+Date: 2026-10-27 · Package: `nutcracker-ai` 0.1.0 (`import nutcracker_ai`) · Evidence: REVISION_4 (in git history)
 
 ## 1. Bottom line
 * Renamed to **Nutcracker**. PyPI `nutcracker` is taken, so install with `pip install nutcracker-ai`.
