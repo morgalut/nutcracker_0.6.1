@@ -1,0 +1,157 @@
+{
+  "meta": {
+    "model": "haiku",
+    "suite": "huge",
+    "reps": 5,
+    "first_rep": 70,
+    "tasks": [
+      "huge_incident",
+      "huge_inventory"
+    ],
+    "claude_version": "2.1.325 (Claude Code)",
+    "plugin_version": "0.6.1",
+    "arms": {
+      "B": "/tmp/claude-1000/-home-mor-Desktop-Nutcracker/58602e12-cfac-443a-9940-92076ab959d8/scratchpad/v061/nutcracker-claude-code",
+      "C": "/home/mor/Desktop/Nutcracker/nutcracker-claude-code"
+    },
+    "max_turns": 40,
+    "permission_mode": "acceptEdits",
+    "isolate": true,
+    "started": "2026-11-18T18:54:10",
+    "verdict_rule": "Aggregate results.jsonl into a paired A/B report (Markdown + JSON) with a pre-stated verdict rule.\n\nPairs: the same task and seed run once without the plugin (A) and once with it (B).\nVerdict (stated before any data):\n  PASS          valid pairs >= MIN_PAIRS, cost change 95% CI entirely below 0, and B loses at most\n                NONINF_MARGIN more pairs than it wins on task success (non-inferiority)\n  FAIL          the CI is entirely above 0, or B loses more than NONINF_MARGIN extra pairs on success\n  INCONCLUSIVE  anything else (too few pairs, CI crosses 0)",
+    "total_budget_usd": 1.5
+  },
+  "runs": 30,
+  "invalid_runs": [],
+  "pairs": 10,
+  "metrics": {
+    "cost_usd": {
+      "A_total": 0.04315599,
+      "B_total": 0.0506826,
+      "change_pct": 17.440475818073004,
+      "mean_diff": 0.0007526610000000003,
+      "ci95": [
+        -0.0002464529999999996,
+        0.0017204580000000004
+      ],
+      "pct_ci95": [
+        -5.710748380468149,
+        39.86603018491756
+      ]
+    },
+    "all_input_tokens": {
+      "A_total": 1049259,
+      "B_total": 1179119,
+      "change_pct": 12.376353216889251,
+      "mean_diff": 12986.0,
+      "ci95": [
+        -3426.5,
+        28332.5
+      ],
+      "pct_ci95": [
+        -3.2656379406800418,
+        27.002389305214443
+      ]
+    },
+    "cache_read_tokens": {
+      "A_total": 906319,
+      "B_total": 1002050,
+      "change_pct": 10.56261647389054,
+      "mean_diff": 9573.1,
+      "ci95": [
+        -2745.3,
+        21179.4
+      ],
+      "pct_ci95": [
+        -3.0290659249116487,
+        23.368593177457388
+      ]
+    },
+    "output_tokens": {
+      "A_total": 11028,
+      "B_total": 10515,
+      "change_pct": -4.651795429815016,
+      "mean_diff": -51.3,
+      "ci95": [
+        -163.9,
+        44.1
+      ],
+      "pct_ci95": [
+        -14.862169024301778,
+        3.9989118607181724
+      ]
+    },
+    "peak_context": {
+      "A_total": 249128,
+      "B_total": 283257,
+      "change_pct": 13.699383449471759,
+      "mean_diff": 3412.9,
+      "ci95": [
+        -1080.7,
+        7824.9
+      ],
+      "pct_ci95": [
+        -4.3379307022895865,
+        31.409155133104267
+      ]
+    },
+    "turns": {
+      "A_total": 49,
+      "B_total": 48,
+      "change_pct": -2.0408163265306123,
+      "mean_diff": -0.1,
+      "ci95": [
+        -0.7,
+        0.4
+      ],
+      "pct_ci95": [
+        -14.285714285714285,
+        8.16326530612245
+      ]
+    }
+  },
+  "tasks": {
+    "huge_incident": {
+      "pairs": 5,
+      "A_ok": 5,
+      "B_ok": 5,
+      "cost_change_pct": 28.057011484965134,
+      "input_change_pct": 17.16894603226599,
+      "B_restore_calls": 0,
+      "B_shrunk": 1,
+      "B_saved_chars": 18852,
+      "B_hook_events": 1,
+      "B_deltas": 0,
+      "A_agents": 0,
+      "B_agents": 0,
+      "A_turns": 29,
+      "B_turns": 26
+    },
+    "huge_inventory": {
+      "pairs": 5,
+      "A_ok": 5,
+      "B_ok": 5,
+      "cost_change_pct": 1.7475082560462527,
+      "input_change_pct": 5.030811973342152,
+      "B_restore_calls": 0,
+      "B_shrunk": 0,
+      "B_saved_chars": 0,
+      "B_hook_events": 0,
+      "B_deltas": 0,
+      "A_agents": 0,
+      "B_agents": 0,
+      "A_turns": 20,
+      "B_turns": 22
+    }
+  },
+  "success": {
+    "A": 10,
+    "B": 10,
+    "A_only": 0,
+    "B_only": 0
+  },
+  "hook_events": 1,
+  "replacements_seen": 1,
+  "verdict": "INCONCLUSIVE",
+  "verdict_reason": "cost CI crosses 0; add reps"
+}

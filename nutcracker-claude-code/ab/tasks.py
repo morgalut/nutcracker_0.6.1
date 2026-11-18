@@ -330,9 +330,10 @@ def prompt_for(task: Task) -> str:
 
 def suites() -> dict:
     from ab.tasks_hard import HARD_TASKS
+    from ab.tasks_huge import HUGE_TASKS
     from ab.tasks_long import LONG_TASKS
 
-    return {"basic": TASKS, "hard": HARD_TASKS, "long": LONG_TASKS}
+    return {"basic": TASKS, "hard": HARD_TASKS, "long": LONG_TASKS, "huge": HUGE_TASKS}
 
 
 def find_task(name: str) -> Task:
