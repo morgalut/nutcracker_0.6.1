@@ -1,0 +1,70 @@
+{
+  "run": "quality_haiku_t40",
+  "model": "haiku",
+  "max_turns": 40,
+  "claude_version": "2.1.325 (Claude Code)",
+  "plugin_version": "0.7.0",
+  "all": {
+    "pairs": 12,
+    "success_A": 12,
+    "success_B": 12,
+    "only_B": 0,
+    "only_A": 0,
+    "p": 1.0,
+    "verdict": "NO DIFFERENCE SHOWN",
+    "cost_A": 0.00562,
+    "cost_B": 0.00634,
+    "turns_A": 6.08333,
+    "turns_B": 6.41667,
+    "gist_sessions_B": 9,
+    "nc_tool_sessions_B": 1
+  },
+  "tasks": {
+    "quality_build_root": {
+      "pairs": 4,
+      "success_A": 4,
+      "success_B": 4,
+      "only_B": 0,
+      "only_A": 0,
+      "p": 1.0,
+      "verdict": "NO DIFFERENCE SHOWN",
+      "cost_A": 0.00515,
+      "cost_B": 0.00614,
+      "turns_A": 5.5,
+      "turns_B": 7.0,
+      "gist_sessions_B": 3,
+      "nc_tool_sessions_B": 1
+    },
+    "quality_regression": {
+      "pairs": 4,
+      "success_A": 4,
+      "success_B": 4,
+      "only_B": 0,
+      "only_A": 0,
+      "p": 1.0,
+      "verdict": "NO DIFFERENCE SHOWN",
+      "cost_A": 0.0057,
+      "cost_B": 0.00602,
+      "turns_A": 7.0,
+      "turns_B": 7.75,
+      "gist_sessions_B": 3,
+      "nc_tool_sessions_B": 0
+    },
+    "quality_root_cause": {
+      "pairs": 4,
+      "success_A": 4,
+      "success_B": 4,
+      "only_B": 0,
+      "only_A": 0,
+      "p": 1.0,
+      "verdict": "NO DIFFERENCE SHOWN",
+      "cost_A": 0.006,
+      "cost_B": 0.00687,
+      "turns_A": 5.75,
+      "turns_B": 4.5,
+      "gist_sessions_B": 3,
+      "nc_tool_sessions_B": 0
+    }
+  },
+  "cost_verdict": "INCONCLUSIVE"
+}

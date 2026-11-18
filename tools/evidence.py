@@ -41,6 +41,8 @@ def ab_table() -> list[str]:
            "|---|---|---|---|---|---|---|---|---|---|"]
     for d in sorted(p for p in RESULTS.iterdir() if (p / "summary.json").exists()):
         s = json.loads((d / "summary.json").read_text())
+        if not s.get("pairs"):
+            continue  # single-arm calibration pilots: listed in quality_table()
         m, c = s["meta"], s["metrics"]["cost_usd"]
         label = m.get("pair") or ""
         out.append(
@@ -60,6 +62,25 @@ def loop_table() -> list[str]:
             a = [r for r in rs if r["arm"] == arm]
             out.append(f"| `{d.name}` | {arm} | {len(a)} | {sum(bool(r['success']) for r in a)}/{len(a)} "
                        f"| {mean(r['cost_usd'] for r in a):.4f} | {mean(r['turns'] for r in a):.1f} | {meta.get('budget', '–')} |")
+    return out
+
+
+def quality_table() -> list[str]:
+    out = ["| run | max turns | pairs | success A → B | only B / only A solved | exact McNemar p | verdict | turns A → B |",
+           "|---|---|---|---|---|---|---|---|"]
+    for d in sorted(RESULTS.glob("quality_*")):
+        if (d / "quality.json").exists():
+            q = json.loads((d / "quality.json").read_text())
+            for name, a in [("all", q["all"])] + [(t, v) for t, v in q["tasks"].items()]:
+                out.append(f"| `{d.name}`{'' if name == 'all' else ' · ' + name} | {q['max_turns']} | {a['pairs']} "
+                           f"| {a['success_A']} → {a['success_B']} | {a['only_B']} / {a['only_A']} | {a['p']} "
+                           f"| {'**' + a['verdict'] + '**' if name == 'all' else a['verdict']} | {a['turns_A']:.1f} → {a['turns_B']:.1f} |")
+    out += ["", "Baseline-only calibration pilots (arm A, never saw the plugin):", "",
+            "| run | max turns | baseline success |", "|---|---|---|"]
+    for d in sorted(RESULTS.glob("quality_pilot*")):
+        meta = json.loads((d / "meta.json").read_text())
+        rs = rows(d.name)
+        out.append(f"| `{d.name}` | {meta.get('max_turns')} | {sum(bool(r['success']) for r in rs)}/{len(rs)} |")
     return out
 
 
@@ -137,6 +158,13 @@ def render() -> str:
         "(`ab/report.py`): PASS = cost CI entirely below 0 and success non-inferior with ≥ 10 pairs.",
         "",
         *ab_table(),
+        "",
+        "## Does it make Claude more correct? (`ab/PREREG_QUALITY.md`, rule in `ab/quality.py`)",
+        "",
+        "Paired success, Haiku, plugin 0.7.0. BETTER/WORSE need exact McNemar p < 0.05; per-task rows are not",
+        "corrected for multiple comparisons. The turn limit is the stress variable: with enough turns both arms are at 100%.",
+        "",
+        *quality_table(),
         "",
         "## Engine in its own agent loop (`ab/agentloop.py`)",
         "",

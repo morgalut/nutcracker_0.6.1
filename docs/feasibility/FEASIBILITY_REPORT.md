@@ -31,7 +31,7 @@ those levers, which it now ships as `/nutcracker:quick` and a measured playbook,
 | Fix for output over 1 MiB (0.6.1 → 0.7.0, Haiku) | −13.5% (CI −28.6 … −1.1), 10/10 vs 10/10 | strong for its scope: pre-registered, PASS, 10 pairs |
 | 0.7.0 vs no plugin on output over 1 MiB (Haiku) | +1.6% (CI −15.5 … +17.4) | no effect shown (pre-registered secondary) |
 
-472 sessions, $8.01 provider-reported spend in total (de-duplicated across merged runs).
+655 sessions, $8.92 provider-reported spend in total (de-duplicated across merged runs).
 
 ## 2. Why the plugin's own saving is small
 
@@ -69,9 +69,32 @@ back to *parity* with no plugin, not below it: Haiku usually filters huge output
 arm-C sessions, all on the log task), so there is little left to save. The exploratory row hints that 0.6.1 was
 worse than no plugin here, but its CI crosses zero. Haiku only; Sonnet was not run in this round.
 
+## 4b. Does it make Claude more correct, not only cheaper?
+
+Pre-registered in `ab/PREREG_QUALITY.md` (commit `38f66c7`, before any plugin-arm data). New suite `quality`: the
+right answer sits in one quiet line among loud decoys (a root cause behind repeated downstream errors, a broken module
+behind a failure cascade) plus a control task with no error words. Haiku, 60 pairs, $0.6.
+
+| Steps allowed | Success without → with plugin | Verdict (exact McNemar) |
+|---|---|---|
+| unlimited (40) | 12/12 → 12/12 | no difference: both already correct |
+| 5 turns | 15/24 → 18/24 | no difference shown (p = 0.38) |
+| **4 turns (primary)** | **5/24 → 11/24** (7 pairs only the plugin solved, 1 only without) | **no difference shown (p = 0.07)** |
+| 4 turns, root-cause task only | 2/8 → 8/8 | p = 0.03, per-task row, not corrected for 3 tasks |
+
+**Reading it:** with enough steps Claude finds the right answer on its own, so the plugin cannot make it more
+correct. When steps are scarce the plugin leaned towards more correct answers (11 vs 5), but the pre-registered
+test missed significance, so this is **not** a demonstrated improvement. The effect comes from the gist's
+"rarest errors first" section, which showed the root-cause line on the first result (`quality_haiku_t4`, rep 120);
+it did not help the cascade task or the control. "Right answer within fewer steps" is the honest wording, not
+"smarter". A larger run (about 60 pairs at 4 turns, ~$0.6) would settle the primary.
+
 ## 5. Risks
 
-* **Synthetic tasks.** 9 + 2 + 1 generated coding/ops tasks; real repositories may differ.
+* **Synthetic tasks.** 9 + 2 + 1 + 3 generated coding/ops tasks; real repositories may differ.
+* **Readable fixtures.** Some task generators contain the answer in their source. A check of the stream logs found
+  no session read a script that revealed an answer in the runs above (`huge_incident`: 0/15; reads elsewhere were
+  in both arms and did not expose the answer); the `quality` suite ships its data as a gzip blob for this reason.
 * **Single successful confirmation.** The Sonnet PASS was the third attempt after design changes; a fresh-seed
   replication (about $1–2) is the next step.
 * **Untested:** Opus, macOS/Windows end to end, long real sessions, other Claude Code versions than 2.1.325.

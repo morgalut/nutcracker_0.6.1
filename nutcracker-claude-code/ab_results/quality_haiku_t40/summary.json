@@ -1,0 +1,173 @@
+{
+  "meta": {
+    "model": "haiku",
+    "suite": "quality",
+    "reps": 4,
+    "first_rep": 130,
+    "tasks": [
+      "quality_root_cause",
+      "quality_build_root",
+      "quality_regression"
+    ],
+    "claude_version": "2.1.325 (Claude Code)",
+    "plugin_version": "0.7.0",
+    "arms": {
+      "B": "/home/mor/Desktop/Nutcracker/nutcracker-claude-code"
+    },
+    "max_turns": 40,
+    "permission_mode": "acceptEdits",
+    "isolate": true,
+    "started": "2026-11-18T21:34:18",
+    "verdict_rule": "Aggregate results.jsonl into a paired A/B report (Markdown + JSON) with a pre-stated verdict rule.\n\nPairs: the same task and seed run once without the plugin (A) and once with it (B).\nVerdict (stated before any data):\n  PASS          valid pairs >= MIN_PAIRS, cost change 95% CI entirely below 0, and B loses at most\n                NONINF_MARGIN more pairs than it wins on task success (non-inferiority)\n  FAIL          the CI is entirely above 0, or B loses more than NONINF_MARGIN extra pairs on success\n  INCONCLUSIVE  anything else (too few pairs, CI crosses 0)",
+    "total_budget_usd": 1.0
+  },
+  "runs": 24,
+  "invalid_runs": [],
+  "pairs": 12,
+  "metrics": {
+    "cost_usd": {
+      "A_total": 0.06743308,
+      "B_total": 0.07610578,
+      "change_pct": 12.861195128562999,
+      "mean_diff": 0.0007227250000000001,
+      "ci95": [
+        -0.0003373708333333332,
+        0.0020196875000000006
+      ],
+      "pct_ci95": [
+        -6.003655772508089,
+        35.941187915486
+      ]
+    },
+    "all_input_tokens": {
+      "A_total": 1722839,
+      "B_total": 1907595,
+      "change_pct": 10.72392719226811,
+      "mean_diff": 15396.333333333334,
+      "ci95": [
+        -11473.416666666666,
+        42987.333333333336
+      ],
+      "pct_ci95": [
+        -7.99151865032078,
+        29.941741509218218
+      ]
+    },
+    "cache_read_tokens": {
+      "A_total": 1520748,
+      "B_total": 1667368,
+      "change_pct": 9.641308093122596,
+      "mean_diff": 12218.333333333334,
+      "ci95": [
+        -12061.25,
+        37677.833333333336
+      ],
+      "pct_ci95": [
+        -9.517355932738363,
+        29.731027099821933
+      ]
+    },
+    "output_tokens": {
+      "A_total": 23644,
+      "B_total": 22803,
+      "change_pct": -3.556927761800034,
+      "mean_diff": -70.08333333333333,
+      "ci95": [
+        -442.4166666666667,
+        323.5
+      ],
+      "pct_ci95": [
+        -22.453899509389277,
+        16.41854170191169
+      ]
+    },
+    "peak_context": {
+      "A_total": 329481,
+      "B_total": 367615,
+      "change_pct": 11.57396025870991,
+      "mean_diff": 3177.8333333333335,
+      "ci95": [
+        -726.6666666666666,
+        8935.833333333334
+      ],
+      "pct_ci95": [
+        -2.646586601351823,
+        32.54512399804541
+      ]
+    },
+    "turns": {
+      "A_total": 73,
+      "B_total": 77,
+      "change_pct": 5.47945205479452,
+      "mean_diff": 0.3333333333333333,
+      "ci95": [
+        -0.6666666666666666,
+        1.4166666666666667
+      ],
+      "pct_ci95": [
+        -10.95890410958904,
+        23.287671232876715
+      ]
+    }
+  },
+  "tasks": {
+    "quality_build_root": {
+      "pairs": 4,
+      "A_ok": 4,
+      "B_ok": 4,
+      "cost_change_pct": 19.11822855842583,
+      "input_change_pct": 27.776852912937095,
+      "B_restore_calls": 1,
+      "B_shrunk": 3,
+      "B_saved_chars": 284566,
+      "B_hook_events": 3,
+      "B_deltas": 0,
+      "A_agents": 0,
+      "B_agents": 0,
+      "A_turns": 22,
+      "B_turns": 28
+    },
+    "quality_regression": {
+      "pairs": 4,
+      "A_ok": 4,
+      "B_ok": 4,
+      "cost_change_pct": 5.531232262489936,
+      "input_change_pct": 10.616788602112361,
+      "B_restore_calls": 0,
+      "B_shrunk": 3,
+      "B_saved_chars": 1144973,
+      "B_hook_events": 3,
+      "B_deltas": 0,
+      "A_agents": 0,
+      "B_agents": 0,
+      "A_turns": 28,
+      "B_turns": 31
+    },
+    "quality_root_cause": {
+      "pairs": 4,
+      "A_ok": 4,
+      "B_ok": 4,
+      "cost_change_pct": 14.455410818304196,
+      "input_change_pct": -4.619383965118973,
+      "B_restore_calls": 0,
+      "B_shrunk": 3,
+      "B_saved_chars": 2924628,
+      "B_hook_events": 3,
+      "B_deltas": 0,
+      "A_agents": 0,
+      "B_agents": 0,
+      "A_turns": 23,
+      "B_turns": 18
+    }
+  },
+  "success": {
+    "A": 12,
+    "B": 12,
+    "A_only": 0,
+    "B_only": 0
+  },
+  "hook_events": 9,
+  "replacements_seen": 9,
+  "verdict": "INCONCLUSIVE",
+  "verdict_reason": "cost CI crosses 0; add reps"
+}
