@@ -76,16 +76,38 @@ def latest_session() -> Optional[Path]:
 
 @contextlib.contextmanager
 def locked(path: Path) -> Iterator[None]:
-    """Exclusive lock for read-modify-write (parallel tool calls run parallel hooks)."""
-    import fcntl
+    """Exclusive lock for read-modify-write (parallel tool calls run parallel hooks).
 
+    POSIX: fcntl.flock. Windows has no fcntl: msvcrt.locking on the first byte of the lock file (it retries for
+    about 10 s, then raises; we keep waiting, like flock does).
+    """
     lock = path.with_suffix(".lock")
     fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        if os.name == "nt":
+            import msvcrt
+
+            while True:
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    continue
+            try:
+                yield
+            finally:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
 
 
@@ -168,8 +190,20 @@ def store_output(ctx, path: Path, call_id: str, tool: str, args: str, text: str)
     return ids[0]
 
 
+def owner_id(path: Path, entry_id: int) -> int:
+    """The id a ref should use: the first part of a split output, or the entry itself.
+
+    Search can hit a continuation part (`call#p2`); its ref must still restore the whole output.
+    """
+    for first, ids in _load_parts(path).items():
+        if entry_id in ids:
+            return int(first)
+    return entry_id
+
+
 def restore_output(ctx, path: Path, entry_id: int) -> str:
     """Full text of a stored output, joining its parts if it was split."""
+    entry_id = owner_id(path, entry_id)
     ids = _load_parts(path).get(str(entry_id)) or [entry_id]
     return "".join(ctx.restore(int(i)) for i in ids)
 

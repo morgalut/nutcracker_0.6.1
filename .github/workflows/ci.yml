@@ -59,8 +59,12 @@ jobs:
   plugin:
     strategy:
       fail-fast: false
-      matrix: { os: [ubuntu-latest, macos-14] }
+      matrix:
+        os: [ubuntu-latest, macos-14, windows-latest]
     runs-on: ${{ matrix.os }}
+    # Windows support (msvcrt locking) is new in 0.7.1 and not yet verified end to end: report, don't block.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

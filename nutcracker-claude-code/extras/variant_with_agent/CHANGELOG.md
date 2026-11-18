@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.1 — fixes from the full project review (2026-11-18)
+* **Fix (Windows):** session locking used `fcntl`, which Windows lacks, so on native Windows every store failed and
+  the plugin silently did nothing. It now uses `msvcrt.locking` there. Windows added to CI (non-blocking until verified).
+* **Fix:** `search_context` could return the ref of a *later part* of an output over 1 MiB; restoring that ref gave
+  only that part. Hits now name the whole output, and any part's id restores the whole output.
+* **Fix:** the MCP server reported version 0.6.0; it now reads the version from `plugin.json`.
+* Hook docstring describes the PreToolUse wrapper (the main mechanism). 26 plugin tests (+3).
+* **A/B harness:** data-printing task scripts (`log_incident`, `api_filter`, `config_needle`, `incident_3svc`,
+  `huge_*`) are sealed after setup: same byte-identical output, but the answer is no longer readable in the source.
+* Gist and wrapper behaviour unchanged from 0.7.0 (the measured version).
+
 ## 0.7.0 — install for any Claude Code user
 * **New:** marketplace install (`/plugin marketplace add morgalut/nutcracker_0.6.1`, `/plugin install nutcracker@nutcracker`).
 * **New:** `/nutcracker:setup` + `scripts/setup.py`: installs the engine into `~/.nutcracker/venv`; `scripts/run.sh`

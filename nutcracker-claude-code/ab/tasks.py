@@ -12,8 +12,10 @@ which is where the plugin acts. Needles are placed in the middle, where a head/t
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
+import os
 import random
 import re
 import subprocess
@@ -48,6 +50,41 @@ def _w(root: Path, rel: str, text: str) -> None:
 
 def _py(root: Path, *args: str, timeout: int = 120) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, *args], cwd=root, capture_output=True, text=True, timeout=timeout)
+
+
+def _seal(root: Path, script: str, argsets: tuple = ((),)) -> None:
+    """Replace a data-printing generator with a printer of its recorded output.
+
+    The generator's source contains the answer (seed, planted values), so an agent could read it instead of the
+    output. Its exact stdout/stderr/exit code for each allowed argument list, plus one unknown argument list (usage
+    errors), are stored in a gzip blob; the script then prints from the blob. The output is byte-identical to the
+    generator's, so results stay comparable with runs made before sealing (2026-11-18).
+    """
+    data = {}
+    for args in (*argsets, ("__other__",)):
+        r = _py(root, script, *args)
+        data[" ".join(args)] = [r.stdout, r.stderr, r.returncode]
+    blob = root / "tools" / "data" / (Path(script).stem + ".json.gz")
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    blob.write_bytes(gzip.compress(json.dumps(data).encode(), mtime=0))
+    rel = blob.relative_to(root).as_posix()
+    _w(root, script, f"""
+        import gzip, json, os, sys
+        d = json.load(gzip.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), {os.path.relpath(rel, Path(script).parent.as_posix())!r})))
+        out, err, rc = d.get(" ".join(sys.argv[1:])) or d["__other__"]
+        sys.stdout.write(out)
+        sys.stderr.write(err)
+        sys.exit(rc)
+        """)
+
+
+def sealed(setup: Callable[[Path, int], dict], script: str, argsets: tuple = ((),)) -> Callable[[Path, int], dict]:
+    """A setup that builds the fixture, then seals `script` (see _seal)."""
+    def run(root: Path, seed: int):
+        secret = setup(root, seed)
+        _seal(root, script, argsets)
+        return secret
+    return run
 
 
 def _hash_tree(root: Path, pattern: str) -> str:
@@ -317,9 +354,9 @@ def _t5_solve(root: Path) -> None:
 
 TASKS: dict[str, Task] = {
     "failing_test": Task("failing_test", "Run `python run_tests.py`. Exactly one test fails. Fix the bug in the source code under calc/ (do not edit tests) so that all tests pass.", _t1_setup, _t1_check, _t1_solve, True, ("run_tests.py",)),
-    "log_incident": Task("log_incident", T2_PROMPT, _t2_setup, _t2_check, _t2_solve, True, ("tools/fetch_logs.py",)),
-    "api_filter": Task("api_filter", T3_PROMPT, _t3_setup, _t3_check, _t3_solve, True, ("tools/api.py", "users")),
-    "config_needle": Task("config_needle", T4_PROMPT, _t4_setup, _t4_check, _t4_solve, True, ("tools/dump_config.py",)),
+    "log_incident": Task("log_incident", T2_PROMPT, sealed(_t2_setup, "tools/fetch_logs.py"), _t2_check, _t2_solve, True, ("tools/fetch_logs.py",)),
+    "api_filter": Task("api_filter", T3_PROMPT, sealed(_t3_setup, "tools/api.py", (("users",),)), _t3_check, _t3_solve, True, ("tools/api.py", "users")),
+    "config_needle": Task("config_needle", T4_PROMPT, sealed(_t4_setup, "tools/dump_config.py"), _t4_check, _t4_solve, True, ("tools/dump_config.py",)),
     "build_warning": Task("build_warning", T5_PROMPT, _t5_setup, _t5_check, _t5_solve, True, ("build.py",)),
 }
 

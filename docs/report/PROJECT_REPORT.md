@@ -1,6 +1,6 @@
 # Nutcracker — complete project report
 
-*State of branch `release/plugin-v0.7.0`, 2026-11-18. Plugin 0.7.0, engine 0.4.0.*
+*State of branch `release/plugin-v0.7.0`, 2026-11-18. Plugin 0.7.1, engine 0.4.0.*
 
 This report explains every part of the project: what it is, what it does, and **why it exists**. It has three
 layers, because one document cannot usefully annotate all ~31,000 lines by hand and still stay correct:
@@ -262,14 +262,15 @@ file**, so nothing else is needed to find stored output.
 | 56–58 | `session_files` | Only `<id>.json`, never sidecars like `<id>.cmds.json` (`"." not in stem`) |
 | 61–69 | `parse_ref` | Ref → (file, entry id); exactly one file must match the prefix, otherwise refuse (never guess) |
 | 72–74 | `latest_session` | Newest session, used when `search_context` gets no ref |
-| 77–89 | `locked` | `fcntl.flock` on `<session>.lock`: Claude Code runs parallel tool calls with parallel hooks, and two writers would lose entries (covered by `test_parallel_hooks_do_not_lose_entries`) |
+| 77–112 | `locked` | Exclusive lock on `<session>.lock`: `fcntl.flock` on Linux/macOS, `msvcrt.locking` on Windows (retried until free, like flock). Claude Code runs parallel tool calls with parallel hooks, and two writers would lose entries (`test_parallel_hooks_do_not_lose_entries`, `test_lock_is_exclusive_and_released`) |
 | 92–96 | `new_engine` | `NutCracker(tokenizer=None)`: the 4-chars-per-token estimate is enough because the plugin never builds views |
 | 99–104 | `load_engine` | Load the session file if it exists, else a new engine |
 | 107 | `ENTRY_MAX_BYTES = 1_000_000` | The engine refuses entries over 1 MiB. Before 0.6.2 such outputs silently passed through un-summarized |
 | 110–129 | `split_parts` | Split at line boundaries into ≤ 1 MB parts; a single line longer than that is cut by characters (`limit // 4`, since a character is ≤ 4 UTF-8 bytes). Invariant: `"".join(parts) == text` (tested) |
 | 132–140 | `_parts_path`, `_load_parts` | Sidecar file mapping first id → all ids; a missing/corrupt file means "no parts" |
 | 143–168 | `store_output` | Adds a `tool_call` + `tool_result` pair per part (the engine pairs results with calls). A replayed tool-call id (resumed session) gets a `#n` suffix instead of failing. Part ids `call#p1…`. The parts map is written atomically (temp file, 0600, `os.replace`). Returns the first id, which the ref uses |
-| 171–174 | `restore_output` | Join all parts of an entry, or the single entry |
+| `owner_id` | `owner_id` | Map any part's id to the first id of its output, so a search hit in part 3 still names (and restores) the whole output |
+| `restore_output` | `restore_output` | Map to the owner id, then join all parts, or return the single entry |
 | 177–193 | `prune` | Delete sessions (and every sidecar) older than N days; 0 disables |
 | 196–197 | `_clip` | Cut long lines to `width` with `…` so one minified line cannot fill the gist |
 | 200–205 | `HIGH_RE`, `LOW_RE` | Severity words. High: error, exception, traceback, fatal, panic, failed, denied, timeout, HTTP 5xx, assert. Low: warning, deprecated, retry, not found, skipped |
@@ -286,7 +287,7 @@ file**, so nothing else is needed to find stored output.
 
 | Lines | Code | What and why |
 |---|---|---|
-| 1–7 | docstring | **The contract: never break Claude Code.** Any problem → exit 0, no output → original output kept. Replace only after the full text is saved. (The first line still names only PostToolUse and SessionStart; see §10) |
+| 1–13 | docstring | The four entry points (PreToolUse wrapper, PostToolUse, SessionStart, `--emit`) and **the contract: never break Claude Code.** Any problem → exit 0, no output → original output kept. Replace only after the full text is saved |
 | 8–15 | imports | Standard library only, so the hook starts fast |
 | 17–18 | `sys.path.insert` + `import nc_store` | Import the sibling module however Claude Code invokes the script |
 | 22 | `WRAP_MARK` | A comment placed inside wrapped commands, so a command is never wrapped twice and PostToolUse ignores it |
@@ -350,7 +351,7 @@ file**, so nothing else is needed to find stored output.
 | Lines | Code | What and why |
 |---|---|---|
 | 1–6 | docstring | No SDK dependency: newline-delimited JSON-RPC 2.0 over stdio. Read-only; the hook is the only writer and saves atomically, so readers never see half a file |
-| 17 | `SERVER_INFO` | Name and version reported at `initialize` (still says 0.6.0; see §10) |
+| `_plugin_version`, `SERVER_INFO` | | Name and version reported at `initialize`, read from `plugin.json` so it can never drift |
 | 18 | `DEFAULT_PROTOCOL` | Used if the client does not send one |
 | 19 | `MAX_CHARS` (20,000) | Cap on any tool answer, so restoring cannot flood the context it is meant to protect |
 | 21–69 | `TOOLS` | Three tool definitions with JSON schemas. Descriptions steer the model to line ranges and grep rather than full restores |
@@ -359,7 +360,7 @@ file**, so nothing else is needed to find stored output.
 | 93–96 | `cap` | Truncate with a note asking for a narrower range |
 | 99–106 | `restore_context` | Clamp the requested range, number every line (so the model can cite and ask for nearby lines) |
 | 109–129 | `grep_context` | Case-insensitive regex; a bad pattern returns an error message, not a crash; context 0–10 lines, 1–200 matches; overlapping windows merged, gaps marked `--`, match lines marked `:` and context lines `-` (like `grep -n`) |
-| 132–147 | `search_context` | Engine search across all stored output of a session; returns refs and snippets |
+| `search_context` | | Engine search across all stored output of a session; hits are mapped to their owner output (`owner_id`) and de-duplicated; returns refs and snippets |
 | 150–162 | `log_call` | Sizes only, next to the session file; never fails a call |
 | 165 | `HANDLERS` | Tool name → function |
 | 168–195 | `handle` | `initialize` (echo the client's protocol version), `ping`, `tools/list`, `tools/call`; notifications get no reply; expected errors → `isError: true` with a message; any other exception is caught so the server stays alive |
@@ -543,20 +544,18 @@ budgets +83–90% (negative); investigator subagent +10.9% (negative); correctne
 
 ---
 
-## 10. Problems found while writing this report
+## 10. Problems found while writing this report — all fixed in 0.7.1
 
-Reading every part produced these findings. None breaks a session (the fail-open design holds), but each is real:
+Reading every part produced six findings. None crashed a session (the fail-open design held). All six are fixed:
 
-| # | Where | Finding | Effect | Suggested fix |
+| # | Where | Finding | Fix | Verified by |
 |---|---|---|---|---|
-| 1 | `scripts/nc_store.py:80` (`locked`) | `fcntl` does not exist on Windows | On native Windows every store fails; the hook fails open, so the plugin silently does nothing (the setup and launcher do support Windows) | Use `msvcrt.locking` on Windows, or a lock-file fallback; add a Windows CI job |
-| 2 | `scripts/nc_mcp.py:146` (`search_context`) | For an output stored in parts, a search hit can name a **continuation part** id | `restore_context` on that ref returns only that part, not the whole output | Map part ids back to their first id via `.parts.json` before building the ref |
-| 3 | `scripts/nc_mcp.py:17` | `SERVER_INFO` version is `0.6.0` | Cosmetic; misleading in MCP logs | Read the version from `plugin.json`, or add it to `check_release.py` |
-| 4 | `scripts/nc_hook.py:2` | Docstring names PostToolUse and SessionStart only | The main mechanism (PreToolUse wrapper) is not mentioned at the top | Update the docstring |
-| 5 | `crates/context-manager/src/engine.rs:33` | The doc comment "Metadata for one entry…" sits above `GIST_MAX`, not `struct Slot` | Generated docs attach it to the wrong item (visible in `CODE_INDEX.md`) | Move the comment to `Slot` |
-| 6 | `ab/tasks.py`, `tasks_hard.py`, `tasks_huge.py` | Task generators contain the answer in readable source | Checked against all stream logs: no session read a script that revealed an answer; reads happened in both arms | Ship data as a blob, as `tasks_quality.py` now does |
-
----
+| 1 | `nc_store.locked` | `fcntl` does not exist on Windows: every store failed and the plugin silently did nothing there | `msvcrt.locking` on Windows, `fcntl.flock` elsewhere | `test_lock_is_exclusive_and_released` (a second process is blocked while held, free after); Windows CI job added, non-blocking until it has passed |
+| 2 | `nc_mcp.search_context` | A hit in a later part of a > 1 MiB output named that part; restoring it returned only that part | `nc_store.owner_id` maps parts to their output; hits de-duplicated; any part id restores the whole output | `test_search_hit_in_a_later_part_names_the_whole_output` |
+| 3 | `nc_mcp.SERVER_INFO` | Reported version 0.6.0 | Read from `plugin.json` | `test_mcp_server_reports_the_plugin_version` |
+| 4 | `nc_hook.py` docstring | Did not mention the PreToolUse wrapper, the main mechanism | Docstring lists all four entry points | review |
+| 5 | `engine.rs` | Doc comment for `struct Slot` sat above `GIST_MAX` | Moved to `Slot` (`cargo fmt --check` passes) | `CODE_INDEX.md` now attaches it correctly |
+| 6 | `ab/tasks.py`, `tasks_hard.py`, `tasks_huge.py` | Data-printing task scripts contained the answer in readable source | `sealed(setup, script, argsets)`: after setup, the script's exact output (and usage errors) is recorded in a gzip blob and the script becomes a printer | For two seeds of all six tasks: output byte-identical to the generator, no answer in the source, empty answer fails, reference solver passes. Earlier runs stay comparable; no earlier session had read an answer from a script |
 
 ## 11. Configuration reference
 

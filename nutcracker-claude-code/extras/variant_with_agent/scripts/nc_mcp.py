@@ -14,7 +14,16 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nc_store as store  # noqa: E402
 
-SERVER_INFO = {"name": "nutcracker", "version": "0.6.0"}
+def _plugin_version() -> str:
+    try:
+        manifest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".claude-plugin", "plugin.json")
+        with open(manifest, encoding="utf-8") as f:
+            return str(json.load(f).get("version") or "unknown")
+    except Exception:
+        return "unknown"
+
+
+SERVER_INFO = {"name": "nutcracker", "version": _plugin_version()}  # one source of truth: plugin.json
 DEFAULT_PROTOCOL = "2025-06-18"
 MAX_CHARS = store.env_int("NUTCRACKER_RESTORE_MAX_CHARS", 20_000)
 
@@ -139,11 +148,15 @@ def search_context(args: dict) -> str:
     ctx = engine_for(path)
     hits = ctx.search(args["query"], int(args.get("limit") or 5))
     prefix = path.stem[:8]
-    rows = []
+    rows, seen = [], set()
     for h in hits:
         if h.kind != "tool_result":
             continue
-        rows.append(f"nc:{prefix}:{h.id}  [{h.tool_name}]  {h.snippet[:200]}")
+        eid = store.owner_id(path, h.id)  # a hit in part 3 of a split output names the whole output
+        if eid in seen:
+            continue
+        seen.add(eid)
+        rows.append(f"nc:{prefix}:{eid}  [{h.tool_name}]  {h.snippet[:200]}")
     return "\n".join(rows) or "no matches"
 
 

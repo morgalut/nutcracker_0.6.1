@@ -5,7 +5,7 @@ it is out of date. It lists every file and, in every Python and Rust file, every
 struct, enum, trait and impl with its line number and the first line of its own docstring or doc comment.
 What each part is *for* and *why* it exists: [`PROJECT_REPORT.md`](PROJECT_REPORT.md).
 
-221 files, 1568 code items. Raw A/B run data (`nutcracker-claude-code/ab_results/`) is summarised
+221 files, 1577 code items. Raw A/B run data (`nutcracker-claude-code/ab_results/`) is summarised
 per run in `docs/evidence/EVIDENCE.md` instead of per file.
 
 ### repository root
@@ -17,11 +17,11 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
 
 ### `.claude-plugin/`
 
-- **`marketplace.json`** (17 lines) — 17 lines
+- **`marketplace.json`** (24 lines) — 24 lines
 
 ### `.github/workflows/`
 
-- **`ci.yml`** (79 lines) — Every push to main and every pull request: repo checks, engine (Rust + Python), plugin tests on Linux and macOS.
+- **`ci.yml`** (83 lines) — Every push to main and every pull request: repo checks, engine (Rust + Python), plugin tests on Linux and macOS.
 - **`engine-release.yml`** (118 lines) — Publish the engine to PyPI so `pip install nutcracker-ai` (and /nutcracker:setup) works on every platform.
 - **`plugin-release.yml`** (40 lines) — Release the Claude Code plugin: tests, then a GitHub Release with the plugin zip and its changelog section.
 
@@ -47,13 +47,13 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
 
 ### `docs/report/`
 
-- **`PROJECT_REPORT.md`** (584 lines) — Nutcracker — complete project report
+- **`PROJECT_REPORT.md`** (583 lines) — Nutcracker — complete project report
 
 ### `nutcracker-claude-code/`
 
 - **`.mcp.json`** (8 lines) — 8 lines
-- **`CHANGELOG.md`** (76 lines) — Changelog
-- **`README.md`** (156 lines) — Nutcracker for Claude Code — v0.7.0
+- **`CHANGELOG.md`** (87 lines) — Changelog
+- **`README.md`** (156 lines) — Nutcracker for Claude Code — v0.7.1
 
 ### `nutcracker-claude-code/.claude-plugin/`
 
@@ -103,31 +103,33 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
   - L24 `parse()`
   - L91 `totals()` — Run totals from the final result message (provider-reported), with a per-call fallback.
   - L124 `plugin_signals()`
-- **`tasks.py`** (344 lines) — A/B tasks: each builds a small repo whose commands print LARGE output, plus a deterministic checker.
-  - L33 `class Task`
-  - L43 `_w()`
-  - L49 `_py()`
-  - L53 `_hash_tree()`
-  - L62 `_t1_setup()`
-  - L92 `_t1_check()`
-  - L99 `_t1_solve()`
-  - L105 `_t2_setup()`
-  - L141 `_t2_check()`
-  - L150 `_t2_solve()`
-  - L158 `_t3_setup()`
-  - L186 `_t3_expected()`
-  - L191 `_t3_check()`
-  - L200 `_t3_solve()`
-  - L205 `_t4_setup()`
-  - L233 `_t4_expected()`
-  - L239 `_t4_check()`
-  - L250 `_t4_solve()`
-  - L257 `_t5_setup()`
-  - L305 `_t5_check()`
-  - L313 `_t5_solve()`
-  - L327 `prompt_for()`
-  - L331 `suites()`
-  - L340 `find_task()`
+- **`tasks.py`** (381 lines) — A/B tasks: each builds a small repo whose commands print LARGE output, plus a deterministic checker.
+  - L35 `class Task`
+  - L45 `_w()`
+  - L51 `_py()`
+  - L55 `_seal()` — Replace a data-printing generator with a printer of its recorded output.
+  - L81 `sealed()` — A setup that builds the fixture, then seals `script` (see _seal).
+  - L90 `_hash_tree()`
+  - L99 `_t1_setup()`
+  - L129 `_t1_check()`
+  - L136 `_t1_solve()`
+  - L142 `_t2_setup()`
+  - L178 `_t2_check()`
+  - L187 `_t2_solve()`
+  - L195 `_t3_setup()`
+  - L223 `_t3_expected()`
+  - L228 `_t3_check()`
+  - L237 `_t3_solve()`
+  - L242 `_t4_setup()`
+  - L270 `_t4_expected()`
+  - L276 `_t4_check()`
+  - L287 `_t4_solve()`
+  - L294 `_t5_setup()`
+  - L342 `_t5_check()`
+  - L350 `_t5_solve()`
+  - L364 `prompt_for()`
+  - L368 `suites()`
+  - L377 `find_task()`
 - **`tasks_hard.py`** (360 lines) — HARD suite: long sessions with repeated runs, several needles, outputs that cannot be skipped with one grep.
   - L70 `_lint_fixture()`
   - L102 `_lint_counts()`
@@ -189,8 +191,8 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
 ### `nutcracker-claude-code/extras/variant_with_agent/`
 
 - **`.mcp.json`** (8 lines) — 8 lines
-- **`CHANGELOG.md`** (76 lines) — Changelog
-- **`README.md`** (156 lines) — Nutcracker for Claude Code — v0.7.0
+- **`CHANGELOG.md`** (87 lines) — Changelog
+- **`README.md`** (156 lines) — Nutcracker for Claude Code — v0.7.1
 
 ### `nutcracker-claude-code/extras/variant_with_agent/.claude-plugin/`
 
@@ -211,29 +213,30 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
 
 ### `nutcracker-claude-code/extras/variant_with_agent/scripts/`
 
-- **`nc_hook.py`** (299 lines) — Claude Code hook: PostToolUse (shrink large tool output) and SessionStart (prune old sessions).
-  - L27 `tool_text()`
-  - L55 `log_stats()` — One JSON line per shrunk output (sizes only, no content): read by the A/B harness.
-  - L66 `post_tool_use()`
-  - L91 `looks_like_code()`
-  - L98 `_cmd_index()`
-  - L102 `shrink()` — Store text in the session and return a compact stand-in, or None when it is not worth it.
-  - L175 `pre_tool_use()` — Wrap a Bash command so its output is captured and summarized BEFORE Claude Code sees it.
-  - L212 `emit()` — Called by the wrapped command: print the output itself if small, otherwise store it and print the gist.
-  - L241 `engine_available()` — quick: only check the engine can be found (cheap, runs before every Bash call); else really import it.
-  - L261 `session_start()`
-  - L272 `main()`
-- **`nc_mcp.py`** (215 lines) — Minimal stdio MCP server (no SDK dependency): restore / grep / search over stored tool output.
-  - L74 `engine_for()`
-  - L84 `stored_text()`
-  - L93 `cap()`
-  - L99 `restore_context()`
-  - L109 `grep_context()`
-  - L132 `search_context()`
-  - L150 `log_call()` — One JSON line per tool call (sizes only), next to the session file the call used: read by the A/B harness.
-  - L168 `handle()`
-  - L198 `main()`
-- **`nc_store.py`** (337 lines) — Shared storage for the Nutcracker Claude Code plugin.
+- **`nc_hook.py`** (305 lines) — Claude Code hook for the Nutcracker plugin. One script, dispatched on the hook event:
+  - L33 `tool_text()`
+  - L61 `log_stats()` — One JSON line per shrunk output (sizes only, no content): read by the A/B harness.
+  - L72 `post_tool_use()`
+  - L97 `looks_like_code()`
+  - L104 `_cmd_index()`
+  - L108 `shrink()` — Store text in the session and return a compact stand-in, or None when it is not worth it.
+  - L181 `pre_tool_use()` — Wrap a Bash command so its output is captured and summarized BEFORE Claude Code sees it.
+  - L218 `emit()` — Called by the wrapped command: print the output itself if small, otherwise store it and print the gist.
+  - L247 `engine_available()` — quick: only check the engine can be found (cheap, runs before every Bash call); else really import it.
+  - L267 `session_start()`
+  - L278 `main()`
+- **`nc_mcp.py`** (228 lines) — Minimal stdio MCP server (no SDK dependency): restore / grep / search over stored tool output.
+  - L17 `_plugin_version()`
+  - L83 `engine_for()`
+  - L93 `stored_text()`
+  - L102 `cap()`
+  - L108 `restore_context()`
+  - L118 `grep_context()`
+  - L141 `search_context()`
+  - L163 `log_call()` — One JSON line per tool call (sizes only), next to the session file the call used: read by the A/B harness.
+  - L181 `handle()`
+  - L211 `main()`
+- **`nc_store.py`** (371 lines) — Shared storage for the Nutcracker Claude Code plugin.
   - L22 `env_int()`
   - L29 `home()`
   - L37 `safe_session_id()`
@@ -244,21 +247,22 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
   - L61 `parse_ref()`
   - L72 `latest_session()`
   - L78 `locked()` — Exclusive lock for read-modify-write (parallel tool calls run parallel hooks).
-  - L92 `new_engine()`
-  - L99 `load_engine()`
-  - L110 `split_parts()` — Split text at line boundaries into parts of at most `limit` UTF-8 bytes; "".join(parts) == text.
-  - L132 `_parts_path()`
-  - L136 `_load_parts()`
-  - L143 `store_output()` — Add one tool output (any size) to ctx and return the entry id its ref uses. Caller holds the lock and saves.
-  - L171 `restore_output()` — Full text of a stored output, joining its parts if it was split.
-  - L177 `prune()` — Delete stored sessions older than max_age_days. Returns how many were removed.
-  - L196 `_clip()`
-  - L210 `template()` — Line shape: ids and numbers replaced, so 10,000 similar lines collapse into one.
-  - L218 `_signal_section()`
-  - L243 `_shape_section()`
-  - L257 `_json_gist()` — Structure, sizes, one sample record and value distributions instead of the first/last lines.
-  - L287 `gist()` — JSON: structure summary. Text: first lines, ranked error/warning shapes from the middle, common shapes, last lines.
-  - L308 `delta()` — Compact change report between two runs of the same command, or None if they differ too much.
+  - L114 `new_engine()`
+  - L121 `load_engine()`
+  - L132 `split_parts()` — Split text at line boundaries into parts of at most `limit` UTF-8 bytes; "".join(parts) == text.
+  - L154 `_parts_path()`
+  - L158 `_load_parts()`
+  - L165 `store_output()` — Add one tool output (any size) to ctx and return the entry id its ref uses. Caller holds the lock and saves.
+  - L193 `owner_id()` — The id a ref should use: the first part of a split output, or the entry itself.
+  - L204 `restore_output()` — Full text of a stored output, joining its parts if it was split.
+  - L211 `prune()` — Delete stored sessions older than max_age_days. Returns how many were removed.
+  - L230 `_clip()`
+  - L244 `template()` — Line shape: ids and numbers replaced, so 10,000 similar lines collapse into one.
+  - L252 `_signal_section()`
+  - L277 `_shape_section()`
+  - L291 `_json_gist()` — Structure, sizes, one sample record and value distributions instead of the first/last lines.
+  - L321 `gist()` — JSON: structure summary. Text: first lines, ranked error/warning shapes from the middle, common shapes, last lines.
+  - L342 `delta()` — Compact change report between two runs of the same command, or None if they differ too much.
 - **`run.sh`** (20 lines) — Run a plugin script with the Python that has the Nutcracker engine:
 - **`setup.py`** (47 lines) — One-time setup: install the Nutcracker engine into its own venv, ${NUTCRACKER_HOME:-~/.nutcracker}/venv.
   - L18 `main()`
@@ -269,29 +273,30 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
 
 ### `nutcracker-claude-code/scripts/`
 
-- **`nc_hook.py`** (299 lines) — Claude Code hook: PostToolUse (shrink large tool output) and SessionStart (prune old sessions).
-  - L27 `tool_text()`
-  - L55 `log_stats()` — One JSON line per shrunk output (sizes only, no content): read by the A/B harness.
-  - L66 `post_tool_use()`
-  - L91 `looks_like_code()`
-  - L98 `_cmd_index()`
-  - L102 `shrink()` — Store text in the session and return a compact stand-in, or None when it is not worth it.
-  - L175 `pre_tool_use()` — Wrap a Bash command so its output is captured and summarized BEFORE Claude Code sees it.
-  - L212 `emit()` — Called by the wrapped command: print the output itself if small, otherwise store it and print the gist.
-  - L241 `engine_available()` — quick: only check the engine can be found (cheap, runs before every Bash call); else really import it.
-  - L261 `session_start()`
-  - L272 `main()`
-- **`nc_mcp.py`** (215 lines) — Minimal stdio MCP server (no SDK dependency): restore / grep / search over stored tool output.
-  - L74 `engine_for()`
-  - L84 `stored_text()`
-  - L93 `cap()`
-  - L99 `restore_context()`
-  - L109 `grep_context()`
-  - L132 `search_context()`
-  - L150 `log_call()` — One JSON line per tool call (sizes only), next to the session file the call used: read by the A/B harness.
-  - L168 `handle()`
-  - L198 `main()`
-- **`nc_store.py`** (337 lines) — Shared storage for the Nutcracker Claude Code plugin.
+- **`nc_hook.py`** (305 lines) — Claude Code hook for the Nutcracker plugin. One script, dispatched on the hook event:
+  - L33 `tool_text()`
+  - L61 `log_stats()` — One JSON line per shrunk output (sizes only, no content): read by the A/B harness.
+  - L72 `post_tool_use()`
+  - L97 `looks_like_code()`
+  - L104 `_cmd_index()`
+  - L108 `shrink()` — Store text in the session and return a compact stand-in, or None when it is not worth it.
+  - L181 `pre_tool_use()` — Wrap a Bash command so its output is captured and summarized BEFORE Claude Code sees it.
+  - L218 `emit()` — Called by the wrapped command: print the output itself if small, otherwise store it and print the gist.
+  - L247 `engine_available()` — quick: only check the engine can be found (cheap, runs before every Bash call); else really import it.
+  - L267 `session_start()`
+  - L278 `main()`
+- **`nc_mcp.py`** (228 lines) — Minimal stdio MCP server (no SDK dependency): restore / grep / search over stored tool output.
+  - L17 `_plugin_version()`
+  - L83 `engine_for()`
+  - L93 `stored_text()`
+  - L102 `cap()`
+  - L108 `restore_context()`
+  - L118 `grep_context()`
+  - L141 `search_context()`
+  - L163 `log_call()` — One JSON line per tool call (sizes only), next to the session file the call used: read by the A/B harness.
+  - L181 `handle()`
+  - L211 `main()`
+- **`nc_store.py`** (371 lines) — Shared storage for the Nutcracker Claude Code plugin.
   - L22 `env_int()`
   - L29 `home()`
   - L37 `safe_session_id()`
@@ -302,21 +307,22 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
   - L61 `parse_ref()`
   - L72 `latest_session()`
   - L78 `locked()` — Exclusive lock for read-modify-write (parallel tool calls run parallel hooks).
-  - L92 `new_engine()`
-  - L99 `load_engine()`
-  - L110 `split_parts()` — Split text at line boundaries into parts of at most `limit` UTF-8 bytes; "".join(parts) == text.
-  - L132 `_parts_path()`
-  - L136 `_load_parts()`
-  - L143 `store_output()` — Add one tool output (any size) to ctx and return the entry id its ref uses. Caller holds the lock and saves.
-  - L171 `restore_output()` — Full text of a stored output, joining its parts if it was split.
-  - L177 `prune()` — Delete stored sessions older than max_age_days. Returns how many were removed.
-  - L196 `_clip()`
-  - L210 `template()` — Line shape: ids and numbers replaced, so 10,000 similar lines collapse into one.
-  - L218 `_signal_section()`
-  - L243 `_shape_section()`
-  - L257 `_json_gist()` — Structure, sizes, one sample record and value distributions instead of the first/last lines.
-  - L287 `gist()` — JSON: structure summary. Text: first lines, ranked error/warning shapes from the middle, common shapes, last lines.
-  - L308 `delta()` — Compact change report between two runs of the same command, or None if they differ too much.
+  - L114 `new_engine()`
+  - L121 `load_engine()`
+  - L132 `split_parts()` — Split text at line boundaries into parts of at most `limit` UTF-8 bytes; "".join(parts) == text.
+  - L154 `_parts_path()`
+  - L158 `_load_parts()`
+  - L165 `store_output()` — Add one tool output (any size) to ctx and return the entry id its ref uses. Caller holds the lock and saves.
+  - L193 `owner_id()` — The id a ref should use: the first part of a split output, or the entry itself.
+  - L204 `restore_output()` — Full text of a stored output, joining its parts if it was split.
+  - L211 `prune()` — Delete stored sessions older than max_age_days. Returns how many were removed.
+  - L230 `_clip()`
+  - L244 `template()` — Line shape: ids and numbers replaced, so 10,000 similar lines collapse into one.
+  - L252 `_signal_section()`
+  - L277 `_shape_section()`
+  - L291 `_json_gist()` — Structure, sizes, one sample record and value distributions instead of the first/last lines.
+  - L321 `gist()` — JSON: structure summary. Text: first lines, ranked error/warning shapes from the middle, common shapes, last lines.
+  - L342 `delta()` — Compact change report between two runs of the same command, or None if they differ too much.
 - **`run.sh`** (20 lines) — Run a plugin script with the Python that has the Nutcracker engine:
 - **`setup.py`** (47 lines) — One-time setup: install the Nutcracker engine into its own venv, ${NUTCRACKER_HOME:-~/.nutcracker}/venv.
   - L18 `main()`
@@ -338,7 +344,7 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
   - L133 `test_parallel_budget_waits_instead_of_skipping()`
   - L143 `test_total_budget_below_session_cap_is_rejected()`
   - L149 `test_quick_command_routes_to_haiku()`
-- **`test_plugin.py`** (329 lines) — End-to-end tests: run the hook and the MCP server as Claude Code would (subprocesses, JSON on stdio).
+- **`test_plugin.py`** (382 lines) — End-to-end tests: run the hook and the MCP server as Claude Code would (subprocesses, JSON on stdio).
   - L17 `env()`
   - L22 `run_hook()`
   - L29 `big_log()`
@@ -346,31 +352,34 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
   - L42 `mcp_session()`
   - L49 `call()`
   - L53 `test_output_over_engine_entry_limit_is_stored_in_parts()`
-  - L70 `test_split_parts_roundtrip()`
-  - L79 `test_small_output_passes_through()`
-  - L84 `test_skipped_tools_pass_through()`
-  - L89 `test_large_output_replaced_with_gist_and_ref()`
-  - L102 `test_mcp_restore_grep_search()`
-  - L131 `test_parallel_hooks_do_not_lose_entries()`
-  - L150 `test_repeated_tool_use_id_is_still_stored()`
-  - L160 `test_broken_input_fails_open()`
-  - L165 `test_session_start_prunes_old()`
-  - L173 `wrap()`
-  - L180 `test_pre_tool_use_wrapper_keeps_semantics()`
-  - L195 `test_pre_tool_use_wrapper_survives_exit()`
-  - L203 `test_pre_tool_use_skips_background_and_already_wrapped()`
-  - L212 `test_disabled_wrapper_still_prints_output()`
-  - L218 `test_rerun_of_same_command_returns_delta()`
-  - L234 `test_unique_error_keeps_following_lines()`
-  - L241 `test_file_display_and_code_pass_through_below_persist_limit()`
-  - L250 `test_huge_file_display_is_still_summarized()`
-  - L262 `_fake_python()`
-  - L268 `test_launcher_prefers_env_then_setup_venv()`
-  - L282 `test_launcher_passes_stdin_through()`
-  - L288 `_broken_engine_env()`
-  - L295 `test_session_start_tells_user_when_engine_missing()`
-  - L305 `test_no_bash_wrap_without_engine()`
-  - L318 `test_setup_installs_engine_into_its_own_venv()`
+  - L70 `test_search_hit_in_a_later_part_names_the_whole_output()`
+  - L86 `test_mcp_server_reports_the_plugin_version()`
+  - L110 `test_lock_is_exclusive_and_released()`
+  - L123 `test_split_parts_roundtrip()`
+  - L132 `test_small_output_passes_through()`
+  - L137 `test_skipped_tools_pass_through()`
+  - L142 `test_large_output_replaced_with_gist_and_ref()`
+  - L155 `test_mcp_restore_grep_search()`
+  - L184 `test_parallel_hooks_do_not_lose_entries()`
+  - L203 `test_repeated_tool_use_id_is_still_stored()`
+  - L213 `test_broken_input_fails_open()`
+  - L218 `test_session_start_prunes_old()`
+  - L226 `wrap()`
+  - L233 `test_pre_tool_use_wrapper_keeps_semantics()`
+  - L248 `test_pre_tool_use_wrapper_survives_exit()`
+  - L256 `test_pre_tool_use_skips_background_and_already_wrapped()`
+  - L265 `test_disabled_wrapper_still_prints_output()`
+  - L271 `test_rerun_of_same_command_returns_delta()`
+  - L287 `test_unique_error_keeps_following_lines()`
+  - L294 `test_file_display_and_code_pass_through_below_persist_limit()`
+  - L303 `test_huge_file_display_is_still_summarized()`
+  - L315 `_fake_python()`
+  - L321 `test_launcher_prefers_env_then_setup_venv()`
+  - L335 `test_launcher_passes_stdin_through()`
+  - L341 `_broken_engine_env()`
+  - L348 `test_session_start_tells_user_when_engine_missing()`
+  - L358 `test_no_bash_wrap_without_engine()`
+  - L371 `test_setup_installs_engine_into_its_own_venv()`
 
 ### `nutcracker-engine-src/`
 
@@ -846,9 +855,9 @@ per run in `docs/evidence/EVIDENCE.md` instead of per file.
   - L29 `const MAX_REASON_LEN`
   - L30 `const MAX_KEYS`
   - L31 `const MAX_KEY_BYTES`
-  - L35 `const GIST_MAX` — Metadata for one entry. The text itself lives in the immutable store, not here. Longest hint stored per entry; the policy chooses how much of it a placeholder s
-  - L36 `const OUTCOME_MAX`
-  - L39 `struct Slot`
+  - L34 `const GIST_MAX` — Longest hint stored per entry; the policy chooses how much of it a placeholder shows.
+  - L35 `const OUTCOME_MAX`
+  - L39 `struct Slot` — Metadata for one entry. The text itself lives in the immutable store, not here.
   - L79 `struct SearchHit` — One ranked result of [`ContextManager::search`].
   - L92 `struct TokenizerSpec` — Tokenizer used by [`ContextManager::add_many`].
   - L99 `impl TokenizerSpec`

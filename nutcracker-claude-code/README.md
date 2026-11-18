@@ -1,4 +1,4 @@
-# Nutcracker for Claude Code — v0.7.0
+# Nutcracker for Claude Code — v0.7.1
 
 A Claude Code plugin and test bench built on the Nutcracker context engine. It keeps large command output
 out of Claude's context, routes routine requests to a cheaper model, and comes with an A/B harness that
@@ -36,7 +36,7 @@ Each API call costs about $0.008 on Sonnet, so **the number of turns is the mult
 ## What's in the box
 
 ```
-.claude-plugin/plugin.json   plugin manifest (v0.7.0)
+.claude-plugin/plugin.json   plugin manifest (v0.7.1)
 hooks/hooks.json             PreToolUse (Bash wrapper), PostToolUse (other tools), SessionStart (cleanup)
 .mcp.json                    stdio MCP server: grep_context / restore_context / search_context
 commands/quick.md            /nutcracker:quick — run a routine request on Haiku

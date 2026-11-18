@@ -30,11 +30,11 @@ const MAX_REASON_LEN: usize = 500;
 const MAX_KEYS: usize = 64;
 const MAX_KEY_BYTES: usize = 2000;
 
-/// Metadata for one entry. The text itself lives in the immutable store, not here.
 /// Longest hint stored per entry; the policy chooses how much of it a placeholder shows.
 const GIST_MAX: usize = 160;
 const OUTCOME_MAX: usize = 480;
 
+/// Metadata for one entry. The text itself lives in the immutable store, not here.
 #[derive(Clone, Debug)]
 struct Slot {
     id: u64,
