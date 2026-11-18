@@ -252,3 +252,78 @@ def test_huge_file_display_is_still_summarized(env, tmp_path):
     w = wrap(env, "cat huge.log", "toolu_h1")["hookSpecificOutput"]["updatedInput"]["command"]
     out = subprocess.run(["bash", "-c", w], cwd=tmp_path, capture_output=True, text=True, env=env).stdout
     assert "[nutcracker]" in out and len(out) < 5000  # beats Claude Code's own 2 KB preview of the first lines
+
+
+# --- install flow (0.7): launcher, missing-engine notice, setup -------------------------------------------------
+
+RUN_SH = ROOT / "scripts" / "run.sh"
+
+
+def _fake_python(path, tag):
+    path.write_text(f'#!/bin/sh\necho "{tag} $*"\n')
+    path.chmod(0o755)
+    return path
+
+
+def test_launcher_prefers_env_then_setup_venv(tmp_path):
+    base = {k: v for k, v in os.environ.items() if k != "NUTCRACKER_PYTHON"}
+    home = tmp_path / "nchome"
+    (home / "venv" / "bin").mkdir(parents=True)
+    _fake_python(home / "venv" / "bin" / "python", "VENV")
+    env_py = _fake_python(tmp_path / "envpy", "ENV")
+    run = lambda e: subprocess.run(["sh", str(RUN_SH), "nc_hook.py", "a1"], capture_output=True, text=True, env=e).stdout.split()
+    assert run(dict(base, NUTCRACKER_HOME=str(home), NUTCRACKER_PYTHON=str(env_py)))[:1] == ["ENV"]
+    out = run(dict(base, NUTCRACKER_HOME=str(home)))
+    assert out[0] == "VENV" and out[1].endswith("scripts/nc_hook.py") and out[2] == "a1"
+    out = run(dict(base, NUTCRACKER_HOME=str(tmp_path / "empty")))  # no venv: falls back to python3
+    assert out == [] or out[0] not in ("ENV", "VENV")
+
+
+def test_launcher_passes_stdin_through(env):
+    p = subprocess.run(["sh", str(RUN_SH), "nc_hook.py"], input=json.dumps({"hook_event_name": "Other"}),
+                       capture_output=True, text=True, env=dict(env, NUTCRACKER_PYTHON=sys.executable))
+    assert p.returncode == 0 and p.stdout == ""
+
+
+def _broken_engine_env(env, tmp_path):
+    fake = tmp_path / "fake_mods"
+    fake.mkdir()
+    (fake / "nutcracker_ai.py").write_text("raise ImportError('engine missing (test)')\n")
+    return dict(env, PYTHONPATH=str(fake))
+
+
+def test_session_start_tells_user_when_engine_missing(env, tmp_path):
+    e = _broken_engine_env(env, tmp_path)
+    p = subprocess.run([sys.executable, str(HOOK)], input=json.dumps({"session_id": SID, "hook_event_name": "SessionStart"}),
+                       capture_output=True, text=True, env=e, timeout=30)
+    out = json.loads(p.stdout)
+    assert "not installed" in out["systemMessage"] and "/nutcracker:setup" in out["systemMessage"]
+    assert "hookSpecificOutput" not in out  # nothing added to the model's context
+    assert run_hook(env, {"session_id": SID, "hook_event_name": "SessionStart"}) is None  # engine present: silent
+
+
+def test_no_bash_wrap_without_engine(env, monkeypatch):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import importlib.util
+    import nc_hook
+
+    payload = {"session_id": SID, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_use_id": "t",
+               "tool_input": {"command": "echo hi"}}
+    assert nc_hook.pre_tool_use(payload) is not None
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: None if name == "nutcracker_ai" else real(name, *a))
+    assert nc_hook.pre_tool_use(payload) is None
+
+
+def test_setup_installs_engine_into_its_own_venv(tmp_path):
+    # Offline: installs from the wheel bundled in engine_patch/ (skipped where that wheel does not fit).
+    import platform
+
+    if not (sys.platform == "linux" and platform.machine() == "x86_64"):
+        pytest.skip("bundled wheel is linux x86_64")
+    e = dict(os.environ, NUTCRACKER_HOME=str(tmp_path), PIP_NO_INDEX="1")
+    p = subprocess.run([sys.executable, str(ROOT / "scripts" / "setup.py")], capture_output=True, text=True, env=e, timeout=600)
+    if "Nutcracker setup OK" not in p.stdout and ("anthropic" in p.stdout + p.stderr or "No matching" in p.stdout + p.stderr):
+        pytest.skip("engine dependencies need network")
+    assert "Nutcracker setup OK" in p.stdout, p.stdout + p.stderr
+    assert (tmp_path / "venv" / "bin" / "python").exists()

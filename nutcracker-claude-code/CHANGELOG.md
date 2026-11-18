@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0 — install for any Claude Code user
+* **New:** marketplace install (`/plugin marketplace add morgalut/nutcracker_0.6.1`, `/plugin install nutcracker@nutcracker`).
+* **New:** `/nutcracker:setup` + `scripts/setup.py`: installs the engine into `~/.nutcracker/venv`; `scripts/run.sh`
+  finds it, so hooks and the MCP server work without `NUTCRACKER_PYTHON`.
+* **New:** when the engine is missing, the session starts with a notice to the user (`systemMessage`, no model tokens)
+  and the Bash wrapper is skipped. Before, the plugin silently did nothing.
+* **Repo:** `.github/workflows/` moved to the repo root (GitHub never ran the ones under `nutcracker-engine-src/`):
+  `ci.yml`, `engine-release.yml` (PyPI wheels for 5 platforms), `plugin-release.yml` (GitHub Release with the zip);
+  `tools/check_release.py` keeps versions and the extras copy in sync. Engine code formatted with `cargo fmt`.
+* README: the old `pip install nutcracker-ai` instruction failed (not on PyPI yet); install section rewritten. 45 tests.
+
 ## 0.6.2 — outputs over 1 MiB are summarized again
 * **Fix:** the engine refuses entries over 1 MiB, so any output larger than that failed to store and passed through
   with no gist (Claude Code then showed only its 2 KB preview, and the model got no `nc:` ref). Large output is now

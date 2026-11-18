@@ -181,6 +181,8 @@ def pre_tool_use(payload: dict) -> dict | None:
     """
     if payload.get("tool_name") != "Bash" or os.environ.get("NUTCRACKER_WRAP_BASH", "1") == "0":
         return None
+    if not engine_available(quick=True):  # nothing could be stored: don't wrap (SessionStart tells the user)
+        return None
     tin = dict(payload.get("tool_input") or {})
     cmd = tin.get("command")
     if not isinstance(cmd, str) or not cmd.strip() or tin.get("run_in_background") or WRAP_MARK in cmd:
@@ -236,11 +238,35 @@ DELEGATE_NOTE = (
 )
 
 
+def engine_available(quick: bool = False) -> bool:
+    """quick: only check the engine can be found (cheap, runs before every Bash call); else really import it."""
+    try:
+        if quick:
+            import importlib.util
+
+            return importlib.util.find_spec("nutcracker_ai") is not None
+        import nutcracker_ai  # noqa: F401
+
+        return True
+    except Exception:
+        return False
+
+
+SETUP_NOTE = (
+    "Nutcracker plugin: the engine (nutcracker_ai) is not installed for {python}, so large outputs are NOT being "
+    "summarized. One-time fix: run /nutcracker:setup, or in a terminal: python3 \"{setup}\""
+)
+
+
 def session_start(payload: dict) -> dict | None:
     store.prune(store.env_int("NUTCRACKER_RETENTION_DAYS", 7))
-    if DELEGATE:
-        return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": DELEGATE_NOTE}}
-    return None
+    result: dict = {}
+    if not engine_available():
+        # systemMessage is shown to the user only; it costs no model tokens.
+        result["systemMessage"] = SETUP_NOTE.format(python=sys.executable, setup=PLUGIN_ROOT / "scripts" / "setup.py")
+    elif DELEGATE:
+        result["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": DELEGATE_NOTE}
+    return result or None
 
 
 def main() -> int:
