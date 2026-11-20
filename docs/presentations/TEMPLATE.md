@@ -30,6 +30,15 @@ Pre-registered in `ab/PREREG_<…>.md` before data: yes / no
 
 ---
 
+## Case: <one real session per arm>
+| | cost | turns | what the model saw first |
+|---|---|---|---|
+| | | | |
+
+How it was chosen: <rule>. How typical: <all seeds of this task>. Source: `CASE_STUDIES.md`
+
+---
+
 ## What did not work / limits
 - <negative or inconclusive results, untested platforms, synthetic tasks>
 
