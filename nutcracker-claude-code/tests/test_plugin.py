@@ -321,7 +321,14 @@ def test_setup_installs_engine_into_its_own_venv(tmp_path):
 
     if not (sys.platform == "linux" and platform.machine() == "x86_64"):
         pytest.skip("bundled wheel is linux x86_64")
-    e = dict(os.environ, NUTCRACKER_HOME=str(tmp_path), PIP_NO_INDEX="1")
+    # A same-version engine visible to the launcher must not satisfy pip in the new venv.
+    wheel = next((ROOT / "engine_patch").glob("nutcracker_ai-*.whl"))
+    version = wheel.name.split("-")[1]
+    host_site = tmp_path / "host_site"
+    dist_info = host_site / f"nutcracker_ai-{version}.dist-info"
+    dist_info.mkdir(parents=True)
+    (dist_info / "METADATA").write_text(f"Name: nutcracker-ai\nVersion: {version}\n")
+    e = dict(os.environ, NUTCRACKER_HOME=str(tmp_path), PIP_NO_INDEX="1", PYTHONPATH=str(host_site))
     p = subprocess.run([sys.executable, str(ROOT / "scripts" / "setup.py")], capture_output=True, text=True, env=e, timeout=600)
     if "Nutcracker setup OK" not in p.stdout and ("anthropic" in p.stdout + p.stderr or "No matching" in p.stdout + p.stderr):
         pytest.skip("engine dependencies need network")

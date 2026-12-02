@@ -1,5 +1,7 @@
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -24,6 +26,37 @@ def test_hello_world():
     assert v.non_system_messages == [{"role": "user", "content": "Hi"}]
     assert len(ctx) == 2
     assert "Context view" in str(v)
+
+
+def test_concurrent_core_builds_publish_in_cache_prefix_order():
+    ctx = engine(100, keep_recent=0)
+    # Call the native binding directly to exercise publication without the SDK build lock.
+    core = ctx._core
+    count = 16
+    focuses = {}
+    for timestamp in range(1, count + 1):
+        entry = ctx.user(f"message {timestamp}", tokens=10, timestamp=timestamp)
+        focuses[entry] = json.dumps({"time_range": [timestamp, timestamp], "time_strict": True})
+
+    start = Barrier(count, timeout=10)
+
+    def build(focus):
+        start.wait()
+        return json.loads(core.build(focus))
+
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        for _ in range(40):
+            views = list(pool.map(build, focuses.values()))
+            assert [[item["id"] for item in view["items"]] for view in views] == [
+                [entry] for entry in focuses
+            ]
+
+            # The next build must reuse exactly the view the engine just published.
+            included = core.explain().split("In the view:\n", 1)[1].splitlines()[0]
+            published = int(included.split()[0][1:])
+            probe = json.loads(core.build(focuses[published]))
+            assert probe["report"]["reused_prefix_items"] == 1
+            assert probe["report"]["reused_prefix_tokens"] == 10
 
 
 def test_token_counter_gives_exact_counts():
@@ -231,6 +264,7 @@ def test_policy_roundtrip_and_update():
         ctx.policy = ck.Policy(max_input_tokens=10, reserved_output_tokens=10)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
 def test_audit_file_is_written_and_locked(tmp_path):
     p = tmp_path / "audit" / "log.json"
     ctx = engine(audit_path=p)
@@ -238,6 +272,23 @@ def test_audit_file_is_written_and_locked(tmp_path):
     assert p.exists()
     with pytest.raises(ck.NutCrackerError):
         engine(audit_path=p)
+
+
+@pytest.mark.skipif(os.name == "posix", reason="requires a non-Unix target")
+def test_audit_file_unsupported_platform_fails_closed(tmp_path):
+    path = tmp_path / "audit" / "log.json"
+    with pytest.raises(ck.StorageError):
+        engine(audit_path=path)
+    assert list(tmp_path.iterdir()) == []
+    assert engine().user("unaudited") == 1
+
+
+def test_audit_uncertain_error_is_an_audit_unavailable_error():
+    from nutcracker_ai.errors import translate
+
+    error = translate("AUDIT_UNCERTAIN", "audit file may record the attempted change")
+    assert isinstance(error, ck.AuditUncertainError)
+    assert isinstance(error, ck.AuditUnavailableError)
 
 
 def test_history_has_no_content():
@@ -284,3 +335,97 @@ def test_works_across_threads():
     [t.start() for t in ts]; [t.join() for t in ts]
     assert len(ctx) == 200
     assert len({e.id for e in ctx.entries()}) == 200
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
+@pytest.mark.parametrize("use_path", [False, True])
+def test_load_with_audit_path_audits_later_changes(tmp_path, use_path):
+    path = tmp_path / "audit.json"
+    original = engine(audit_path=path)
+    first = original.user("historical entry")
+    source = tmp_path / "session.json" if use_path else original.save()
+    if use_path:
+        original.save(source)
+    original.close_audit()
+
+    def kinds():
+        snapshot = json.loads(path.read_text(encoding="utf-8").split("\n", 1)[1])
+        return sorted(event["kind"] for event in snapshot["audit"].values())
+
+    loaded = NutCracker.load(source, audit_path=path)
+    assert kinds() == ["context.create", "context.session_loaded"]
+    second = loaded.user("later entry")
+    loaded.correct(first, "corrected entry")
+    loaded.compact([first, second], "summary")
+    loaded.close_audit()
+    assert kinds() == [
+        "context.correct", "context.create", "context.create", "context.create",
+        "context.session_loaded",
+    ]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
+def test_load_with_locked_audit_path_raises(tmp_path):
+    path = tmp_path / "audit.json"
+    ctx = engine(audit_path=path)
+    with pytest.raises(ck.StorageError, match="could not open the audit file"):
+        NutCracker.load(ctx.save(), audit_path=path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
+@pytest.mark.parametrize("bad_option", [{"model": "no-such-model"}, {"tokenizer": "no-such-tokenizer"}])
+def test_load_with_bad_option_never_touches_the_audit_file(tmp_path, bad_option):
+    data = engine().save()
+    with pytest.raises(ck.NutCrackerError):
+        NutCracker.load(data, audit_path=tmp_path / "audit.json", **bad_option)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("use_audit", [
+    False,
+    pytest.param(True, marks=pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")),
+])
+def test_load_passes_saved_policy_to_subclass_constructor(tmp_path, use_audit):
+    original = engine(5000)
+    seen = []
+
+    class Recording(NutCracker):
+        def __init__(self, *args, **kwargs):
+            seen.append(kwargs["policy"])
+            super().__init__(*args, **kwargs)
+            assert list(tmp_path.iterdir()) == []  # the audit file is not opened yet
+
+    loaded = Recording.load(original.save(), audit_path=tmp_path / "audit.json" if use_audit else None)
+
+    assert type(loaded) is Recording
+    assert seen == [original.policy]
+    assert loaded.policy == original.policy
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
+def test_load_with_invalid_saved_policy_is_a_bad_session_and_never_touches_the_audit_file(tmp_path):
+    data = json.loads(engine().save())
+    data["policy"]["reserved_output_tokens"] = data["policy"]["max_input_tokens"]
+    with pytest.raises(ck.BadSessionError):
+        NutCracker.load(json.dumps(data), audit_path=tmp_path / "audit.json")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
+def test_close_audit_allows_reload_while_a_view_is_alive(tmp_path):
+    path = tmp_path / "audit.json"
+    ctx = engine(audit_path=path)
+    entry_id = ctx.user("original")
+    view = ctx.build()
+    data = ctx.save()
+    ctx.close_audit()
+    ctx.close_audit()
+    loaded = NutCracker.load(data, audit_path=path)
+
+    with pytest.raises(ck.AuditUnavailableError):
+        ctx.user("refused")
+    assert view.messages == [{"role": "user", "content": "original"}]
+    assert ctx.restore(entry_id) == "original"
+    assert ctx.build().messages == view.messages
+    assert ctx.save() == data
+    assert loaded.user("resumed") == entry_id + 1

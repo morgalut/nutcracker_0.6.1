@@ -83,20 +83,7 @@ def post_tool_use(payload: dict) -> dict | None:
 
 # Commands whose output IS the content the model asked to read (files, diffs): never summarize those below
 # Claude Code's own persistence limit; a gist would only make the model read the same thing again.
-DISPLAY_CMD = re.compile(r"(^|[;&|]\s*|\bthen\s+|\bdo\s+)(cat|head|sed\s+-n|nl|less|more|bat|diff|git\s+(diff|show|log\s+-p)|awk\s+'NR)\b")
-CODE_LINE = re.compile(r"^\s*(def |class |import |from \S+ import |return\b|if |elif |else:|for |while |try:|except|with |@|\}|\{|#include|function |const |let |var |public |private )")
 PERSIST_LIMIT_CHARS = 30_000  # above this Claude Code shows only a 2 KB preview; our gist is better there
-
-
-def looks_like_code(text: str) -> bool:
-    lines = [l for l in text.splitlines()[:400] if l.strip()]
-    if len(lines) < 20:
-        return False
-    return sum(1 for l in lines if CODE_LINE.match(l)) / len(lines) > 0.25
-
-
-def _cmd_index(session_id: str):
-    return store.session_path(session_id).with_suffix(".cmds.json")
 
 
 def shrink(session_id: str, tool: str, text: str, call_id: str, args: str, command: str | None = None) -> str | None:
@@ -105,61 +92,27 @@ def shrink(session_id: str, tool: str, text: str, call_id: str, args: str, comma
     Same command as an earlier stored run -> a change report against that run.
     Otherwise -> header + gist. Outputs under NUTCRACKER_MIN_TOKENS (or 1/2 of it for reruns) pass through.
     """
-    approx_tokens = len(text) // 4
-    min_tokens = store.env_int("NUTCRACKER_MIN_TOKENS", 4000)
-    if approx_tokens < min_tokens // 2:
+    saved = store.capture(
+        store.session_path(session_id), tool, text, call_id, args, command,
+        lambda entry_id: store.make_ref(session_id, entry_id),
+        preserve_limit=PERSIST_LIMIT_CHARS,
+    )
+    if saved is None:
         return None
-    if len(text) <= PERSIST_LIMIT_CHARS and ((command and DISPLAY_CMD.search(command)) or looks_like_code(text)):
-        return None  # the model asked to read this; give it the real text
-    path = store.session_path(session_id)
-    key = (command or "").strip()
-    with store.locked(path):
-        index = {}
-        try:
-            index = json.loads(_cmd_index(session_id).read_text())
-        except Exception:
-            pass
-        prev_id = index.get(key) if key else None
-        if prev_id is None and approx_tokens < min_tokens:
-            return None
-        ctx = store.load_engine(path)
-        entry_id = store.store_output(ctx, path, call_id, tool, args, text)
-        prev_text = None
-        if prev_id is not None:
-            try:
-                prev_text = store.restore_output(ctx, path, int(prev_id))
-            except Exception:
-                prev_text = None
-        ctx.save(str(path))
-        if key:
-            index[key] = entry_id
-            tmp = _cmd_index(session_id).with_suffix(".tmp")
-            tmp.write_text(json.dumps(index))
-            os.replace(tmp, _cmd_index(session_id))
-
-    ref = store.make_ref(session_id, entry_id)
+    ref, approx_tokens = saved.ref, saved.approx_tokens
     n_lines = text.count("\n") + 1
     t = TOOL_PREFIX
     how = (
         f'For details: {t}grep_context(ref="{ref}", pattern="...") or {t}restore_context(ref="{ref}", start_line=N, end_line=M). '
         + (f"Or ask the nutcracker:investigator subagent a precise question about {ref}. " if DELEGATE else "")
     )
-    body, kind = None, "gist"
-    if prev_text is not None:
-        d = store.delta(prev_text, text)
-        if d is not None:
-            body, kind = d, "delta"
-            header = (f"[nutcracker] {tool} output ({n_lines:,} lines, ~{approx_tokens:,} tokens) compared with the previous run of "
-                      f"the same command ({store.make_ref(session_id, int(prev_id))}). Full output stored as {ref}.\n" + how)
+    body, kind = saved.body, saved.kind
     if body is None:
-        if approx_tokens < min_tokens:
-            return None
-        body = store.gist(
-            text,
-            head=store.env_int("NUTCRACKER_GIST_HEAD", 15),
-            tail=store.env_int("NUTCRACKER_GIST_TAIL", 20),
-            signals=store.env_int("NUTCRACKER_GIST_SIGNALS", 12),
-        )
+        return None
+    if kind == "delta":
+        header = (f"[nutcracker] {tool} output ({n_lines:,} lines, ~{approx_tokens:,} tokens) compared with the previous run of "
+                  f"the same command ({saved.previous_ref}). Full output stored as {ref}.\n" + how)
+    else:
         header = (
             f"[nutcracker] {tool} output was ~{approx_tokens:,} tokens ({n_lines:,} lines). This is a GIST, not the full output; "
             f"lines in the middle are NOT shown. Full output stored as {ref}.\n" + how
@@ -239,7 +192,8 @@ DELEGATE_NOTE = (
 
 
 def engine_available(quick: bool = False) -> bool:
-    """quick: only check the engine can be found (cheap, runs before every Bash call); else really import it."""
+    """quick: only check the engine can be found (cheap, runs before every Bash call); else really import it
+    and the `outputs` package (installed, or from a source checkout)."""
     try:
         if quick:
             import importlib.util
@@ -247,26 +201,26 @@ def engine_available(quick: bool = False) -> bool:
             return importlib.util.find_spec("nutcracker_ai") is not None
         import nutcracker_ai  # noqa: F401
 
+        store.load()
         return True
     except Exception:
         return False
 
 
 SETUP_NOTE = (
-    "Nutcracker plugin: the engine (nutcracker_ai) is not installed for {python}, so large outputs are NOT being "
+    "Nutcracker plugin: the engine (nutcracker_ai) is not installed (or is too old) for {python}, so large outputs are NOT being "
     "summarized. One-time fix: run /nutcracker:setup, or in a terminal: python3 \"{setup}\""
 )
 
 
 def session_start(payload: dict) -> dict | None:
-    store.prune(store.env_int("NUTCRACKER_RETENTION_DAYS", 7))
-    result: dict = {}
     if not engine_available():
         # systemMessage is shown to the user only; it costs no model tokens.
-        result["systemMessage"] = SETUP_NOTE.format(python=sys.executable, setup=PLUGIN_ROOT / "scripts" / "setup.py")
-    elif DELEGATE:
-        result["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": DELEGATE_NOTE}
-    return result or None
+        return {"systemMessage": SETUP_NOTE.format(python=sys.executable, setup=PLUGIN_ROOT / "scripts" / "setup.py")}
+    store.prune(store.env_int("NUTCRACKER_RETENTION_DAYS", 7))
+    if DELEGATE:
+        return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": DELEGATE_NOTE}}
+    return None
 
 
 def main() -> int:

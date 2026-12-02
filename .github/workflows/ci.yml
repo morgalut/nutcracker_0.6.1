@@ -26,8 +26,12 @@ jobs:
     defaults: { run: { working-directory: nutcracker-engine-src } }
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "rustfmt, clippy" }
+      - name: check workspace dependency rules
+        run: python tools/check_architecture.py
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: nutcracker-engine-src }
       - run: cargo fmt --all -- --check

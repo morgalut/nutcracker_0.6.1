@@ -16,7 +16,7 @@ import nc_store as store  # noqa: E402
 
 SERVER_INFO = {"name": "nutcracker", "version": "0.6.0"}
 DEFAULT_PROTOCOL = "2025-06-18"
-MAX_CHARS = store.env_int("NUTCRACKER_RESTORE_MAX_CHARS", 20_000)
+DEFAULT_MAX_CHARS = 20_000
 
 TOOLS = [
     {
@@ -83,17 +83,15 @@ def engine_for(path):
 
 def stored_text(ref: str) -> str:
     path, entry_id = store.parse_ref(ref)
-    ctx = engine_for(path)
-    info = ctx.get(entry_id)
-    if info.quarantined is not None:
-        raise PermissionError(f"{ref} is quarantined and cannot be restored")
-    return store.restore_output(ctx, path, entry_id)
+    with store.locked(path):
+        return store.checked_restore(engine_for(path), path, entry_id)
 
 
 def cap(text: str) -> str:
-    if len(text) <= MAX_CHARS:
+    max_chars = store.env_int("NUTCRACKER_RESTORE_MAX_CHARS", DEFAULT_MAX_CHARS)
+    if len(text) <= max_chars:
         return text
-    return text[:MAX_CHARS] + f"\n[truncated at {MAX_CHARS:,} chars; ask for a narrower line range]"
+    return text[:max_chars] + f"\n[truncated at {max_chars:,} chars; ask for a narrower line range]"
 
 
 def restore_context(args: dict) -> str:

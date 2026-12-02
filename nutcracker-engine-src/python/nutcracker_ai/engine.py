@@ -1,52 +1,38 @@
 """``NutCracker``: the synchronous engine. The asyncio twin is :class:`nutcracker_ai.aio.AsyncNutCracker`."""
 from __future__ import annotations
 
-import dataclasses
 import datetime
 import json
-import math
 import os
-import tempfile
 import threading
-import time
 import warnings
 from typing import Any, Callable, Iterable, Mapping, Optional, Sequence, Union
 
 from . import _core, counters, diagnostics, profiles, providers
+from ._engine.alerts import collect_alerts
+from ._engine.budget import apply_budget_check, budget_error, check_result, tighten_policy
+from ._engine.compaction import select_oldest
+from ._engine.config import default_policy
+from ._engine.core_gateway import call as _call, clean as _clean
+from ._engine.enrichment import EmbeddingIndex, KeyEnricher
+from ._engine.ingest import _epoch, _validate_row
+from ._engine.model_tools import restore_definition, run_restore, run_search, search_definition
+from ._engine.persistence import load_session, read_session, save_session
+from ._engine.tokens import TokenCounter, calibration_scale, count_tokens, tokenizer_spec
+from ._engine.view_service import attach_diagnostics, encode_focus, require_present
 from .diagnostics import Alert, Diagnosis
 from .errors import (
-    BudgetExceededError,
-    BadSessionError,
+    BadSessionError as BadSessionError,
+    BudgetExceededError as BudgetExceededError,
     InvalidEntryError,
-    NutCrackerError,
-    RequiredFactMissingError,
+    InvalidPolicyError,
+    NutCrackerError as NutCrackerError,
+    RequiredFactMissingError as RequiredFactMissingError,
     StaleViewError,
-    translate,
+    translate as translate,
 )
 from .profiles import ModelProfile
 from .types import CheckResult, ClearToolResults, Entry, Policy, SearchHit, Version, View
-
-TokenCounter = Callable[[str], int]
-
-
-def _clean(text: str) -> str:
-    """Replace characters that cannot be encoded as UTF-8 (lone surrogates, e.g. from a truncated emoji)."""
-    return text.encode("utf-8", "replace").decode("utf-8")
-
-
-def _call(fn, *args, **kwargs):
-    try:
-        return fn(*args, **kwargs)
-    except _core.CoreError as e:
-        code, message = e.args
-        raise translate(code, message, e) from None
-    except UnicodeEncodeError:
-        # stored text is never altered silently, so invalid text is refused with a typed, actionable error
-        raise InvalidEntryError(
-            "INVALID_ENTRY",
-            "text contains a lone surrogate (not valid UTF-8), often a truncated emoji from a model or a bad slice; "
-            "clean it first, e.g. text.encode('utf-8', 'replace').decode('utf-8')",
-        ) from None
 
 
 class NutCracker:
@@ -106,7 +92,7 @@ class NutCracker:
             tokenizer: ``"auto"`` (the profile's: exact for OpenAI models, an over-counting approximation for
                 others, flagged ``estimate_only``), an encoding/model name such as ``"o200k_base"`` (treated
                 as exact; use ``tokenizer_scale`` to over-count), or ``None`` (rough 4-characters-per-token).
-            audit_path: optional file; every content change is also written to a tamper-evident audit log.
+            audit_path: optional audit file (local Unix filesystem only); content changes are recorded before publication.
             policy: pass a full ``Policy`` instead of the individual arguments above.
             fixed_overhead_tokens: tokens your request carries OUTSIDE the history, which the engine cannot see:
                 tool/function schemas, extra system text, images. Subtracted from the budget. Better: pass
@@ -133,63 +119,23 @@ class NutCracker:
                 ``embed_chunk_chars`` (at most ``embed_max_chunks`` per entry, evenly spread). If it raises, search
                 keeps working on keywords and a RuntimeWarning is issued. Vectors are not saved with the session.
         """
-        self._embedder = embedder
-        self._embed_chunk = max(200, int(embed_chunk_chars))
-        self._embed_max_chunks = max(1, int(embed_max_chunks))
-        self._embed_batch = max(1, int(embed_batch))
-        self._embedded: set[int] = set()
-        self._embed_retry_at = 0.0
+        self._embeddings = EmbeddingIndex(embedder, embed_chunk_chars, embed_max_chunks, embed_batch)
         self._user_importance = int(user_importance)
         self._trusted_tools = frozenset(str(t) for t in trusted_tools)
-        self._key_extractor = key_extractor
-        self._keyed: set[int] = set()
+        self._key_enricher = KeyEnricher(key_extractor)
         if fixed_overhead_tokens < 0:
             raise InvalidEntryError("INVALID_POLICY", "fixed_overhead_tokens must not be negative")
         self._on_alert = on_alert
         self._build_lock = threading.RLock()
         self._profile = profiles.get(model)
         if policy is None:
-            window = max_input_tokens or self._profile.context_window
-            if window is not None:
-                window -= fixed_overhead_tokens
-            if window is None or window <= 0:
-                raise InvalidEntryError(
-                    "INVALID_POLICY", f"model {self._profile.id!r} has no known window: pass max_input_tokens"
-                )
-            if reserved_output_tokens is None:
-                reserved_output_tokens = min(4_096, window // 4)
-            if clear_tool_results is True:
-                clear = ClearToolResults()
-            elif clear_tool_results in (False, None):
-                clear = None
-            else:
-                clear = clear_tool_results
-            policy = Policy(
-                max_input_tokens=window,
-                reserved_output_tokens=reserved_output_tokens,
-                per_message_overhead_tokens=per_message_overhead_tokens,
-                keep_recent=keep_recent,
-                clear_tool_results=clear,
-                wrap_untrusted=wrap_untrusted,
-                dedupe_documents=dedupe_documents,
-                wrap_label=wrap_label,
-                keep_recent_max_tokens=keep_recent_max_tokens,
+            policy = default_policy(
+                self._profile, max_input_tokens, fixed_overhead_tokens, reserved_output_tokens,
+                per_message_overhead_tokens, keep_recent, clear_tool_results, wrap_untrusted,
+                dedupe_documents, wrap_label, keep_recent_max_tokens,
             )
-        if token_counter is not None and tokenizer not in (None, "auto"):
-            raise InvalidEntryError("INVALID_ENTRY", "pass either tokenizer or token_counter, not both")
         self._counter = token_counter
-        # (encoding, scale, exact) or None
-        self._spec: Optional[tuple[str, float, bool]] = None
-        if token_counter is None and tokenizer is not None:
-            if tokenizer == "auto":
-                p = self._profile
-                self._spec = (p.tokenizer, 1.0 if p.tokenizer_exact else p.token_scale, p.tokenizer_exact)
-            else:
-                self._spec = (tokenizer, tokenizer_scale, True)
-            try:
-                _core.count_tokens(self._spec[0], "")  # fail early on an unknown name
-            except _core.CoreError as e:
-                raise translate(*e.args) from None
+        self._spec = tokenizer_spec(self._profile, token_counter, tokenizer, tokenizer_scale)
         self._seq = 0
         path = None if audit_path is None else os.fspath(audit_path)
         self._core = _call(_core.Core, json.dumps(policy.to_dict()), path)
@@ -202,20 +148,7 @@ class NutCracker:
 
     def _count(self, text: str, tokens: Optional[int]) -> tuple[Optional[int], bool]:
         """(tokens, approximate) for one text."""
-        if tokens is not None:
-            return tokens, False
-        if self._counter is not None:
-            n = self._counter(text)
-            if not isinstance(n, int) or n < 0:
-                raise InvalidEntryError("INVALID_ENTRY", "token_counter must return a non-negative int")
-            return n, False
-        if self._spec is not None:
-            name, scale, exact = self._spec
-            n = _call(_core.count_tokens, name, text)
-            if scale != 1.0:
-                n = math.ceil(n * scale)
-            return n, not exact
-        return None, False
+        return count_tokens(text, tokens, self._counter, self._spec)
 
     # ------------------------------------------------------------------ adding
 
@@ -258,8 +191,8 @@ class NutCracker:
         """Add search keys to an entry (facts or keyphrases extracted from it). Indexed for ``search`` and focused
         builds, never sent to the model. Journaled; at most 64 keys per entry, each 1-2000 bytes."""
         _call(self._core.add_keys, entry_id, [str(k) for k in keys])
-        self._keyed.add(entry_id)
-        self._embedded.discard(entry_id)
+        self._key_enricher.mark_keyed(entry_id)
+        self._embeddings.invalidate(entry_id)
 
     def sync_keys(self, max_entries: Optional[int] = None, *, batch: int = 32) -> int:
         """Run ``key_extractor`` over entries that have no keys yet; returns how many got keys.
@@ -268,28 +201,13 @@ class NutCracker:
         and entries the extractor returns nothing for are skipped. If the extractor raises, a RuntimeWarning is issued
         and the remaining entries are left for the next call.
         """
-        if self._key_extractor is None:
-            return 0
-        pending = [e for e in self.entries() if e.id not in self._keyed and e.kind != "summary" and e.quarantined is None]
-        if max_entries is not None:
-            pending = pending[:max_entries]
-        done = 0
-        for start in range(0, len(pending), max(1, batch)):
-            chunk = pending[start:start + batch]
-            try:
-                out = self._key_extractor([self.restore(e.id) for e in chunk])
-                if len(out) != len(chunk):
-                    raise ValueError("key_extractor returned a different number of results than texts")
-            except Exception as exc:  # the extractor is user code or a network call
-                warnings.warn(f"key_extractor failed ({type(exc).__name__}); keys not added for {len(pending) - start} entries", RuntimeWarning, stacklevel=2)
-                return done
-            for e, ks in zip(chunk, out):
-                ks = [str(k).strip() for k in (ks or []) if str(k).strip()][:64 - e.keys]
-                if ks:
-                    _call(self._core.add_keys, e.id, [k[:2000] for k in ks])
-                    done += 1
-                self._keyed.add(e.id)
-        return done
+        return self._key_enricher.sync(
+            max_entries,
+            batch,
+            entries=self.entries,
+            restore=self.restore,
+            add_keys=lambda entry_id, keys: _call(self._core.add_keys, entry_id, keys),
+        )
 
     def add_many(self, entries: Iterable[Mapping[str, Any]]) -> list[int]:
         """Add many entries in one call (one lock, one JSON hop; tokens counted on several cores).
@@ -299,7 +217,9 @@ class NutCracker:
         counted in parallel inside Rust. A malformed entry (bad role, kind, field) is reported before anything is
         added. A rule violation found while adding (for example a pinned document) stops there and is NOT rolled
         back: the raised error carries ``.committed`` (ids already stored, in order) and ``.failed_index``, so a
-        retry can resume with ``entries[err.failed_index + 1:]`` (after fixing or dropping the bad one), and
+        retry can resume with ``entries[err.failed_index + 1:]`` after dropping a rejected entry.
+        For ``AuditUncertainError``, the failed entry was not added. After reconciling the audit store
+        and resuming with auditing enabled, retry from ``entries[err.failed_index:]``.
         :func:`~nutcracker_ai.diagnostics.partial_batch_alert` makes an alert out of it.
         """
         rows = [dict(e) for e in entries]
@@ -353,7 +273,7 @@ class NutCracker:
         """Store a new revision of an entry. The old revision stays retrievable."""
         n, _ = self._count(content, tokens)
         _call(self._core.correct, entry_id, content, n)
-        self._embedded.discard(entry_id)  # its old vectors no longer describe it (the core already dropped them)
+        self._embeddings.invalidate(entry_id)  # its old vectors no longer describe it (the core already dropped them)
 
     def quarantine(self, entry_id: int, reason: str) -> None:
         """Keep an entry (and everything derived from it) out of every view until released."""
@@ -407,15 +327,7 @@ class NutCracker:
         spare = self.policy.keep_recent + 4 if spare_recent is None else spare_recent
         view = self.build()
         covered = set(view.excluded_ids("COVERED_BY_SUMMARY"))
-        pool = [
-            e for e in self.entries()
-            if not e.pinned and e.kind != "summary" and e.quarantined is None and e.id not in covered
-        ]
-        pool = pool[: max(0, len(pool) - spare)]
-        calls = {e.tool_call_id for e in pool if e.kind == "tool_call"}
-        results = {e.tool_call_id for e in pool if e.kind == "tool_result"}
-        chosen = [e.id for e in pool if e.kind not in ("tool_call", "tool_result") or e.tool_call_id in (calls & results)]
-        chosen = chosen[:max_entries]
+        chosen = select_oldest(self.entries(), covered, spare, max_entries)
         if len(chosen) < min_entries:
             return None
         return self.compact_with(chosen, summarizer)
@@ -432,17 +344,7 @@ class NutCracker:
         "openai"; it defaults to the model profile's provider. Answer the call with :meth:`run_restore_tool`
         and record the answer with ``tool_result`` (it is untrusted and wrapped like any tool output).
         """
-        p = provider or self._profile.provider
-        desc = (
-            "Return the full stored text of an earlier conversation entry that was cleared or left out to save "
-            "space. Use the id shown in the placeholder, for example 'stored as entry 42' or 'restore(42)'."
-        )
-        schema = {"type": "object", "properties": {"id": {"type": "integer", "description": "entry id"}}, "required": ["id"]}
-        if p == "anthropic":
-            return {"name": self.RESTORE_TOOL_NAME, "description": desc, "input_schema": schema}
-        if p == "google":
-            return {"function_declarations": [{"name": self.RESTORE_TOOL_NAME, "description": desc, "parameters": schema}]}
-        return {"type": "function", "function": {"name": self.RESTORE_TOOL_NAME, "description": desc, "parameters": schema}}
+        return restore_definition(provider or self._profile.provider, self.RESTORE_TOOL_NAME)
 
     def run_restore_tool(self, arguments: Union[str, Mapping[str, Any]], *, max_chars: int = 20_000) -> str:
         """Execute a ``restore_context`` call from the model; returns the text to record as the tool result.
@@ -451,48 +353,12 @@ class NutCracker:
         or an injected instruction cannot undo a quarantine); unknown ids and malformed arguments produce a short
         error text, not an exception; output is capped at ``max_chars`` so one restore cannot blow the budget.
         """
-        try:
-            args = json.loads(arguments) if isinstance(arguments, str) else dict(arguments)
-            entry_id = args["id"]
-            if isinstance(entry_id, bool) or not isinstance(entry_id, int):
-                raise TypeError
-        except (ValueError, KeyError, TypeError):
-            return "error: expected arguments like {\"id\": 42}"
-        try:
-            info = self.get(entry_id)
-        except Exception:
-            return f"error: no entry {entry_id}"
-        if info.quarantined is not None:
-            return f"error: entry {entry_id} is quarantined and cannot be restored"
-        seen, todo = set(), list(info.derived_from) + list(info.covers)
-        while todo:  # walk the lineage; no build() needed, so earlier views stay valid
-            n = todo.pop()
-            if n in seen:
-                continue
-            seen.add(n)
-            src = self.get(n)
-            if src.quarantined is not None:
-                return f"error: entry {entry_id} derives from quarantined content and cannot be restored"
-            todo += list(src.derived_from) + list(src.covers)
-        text = self.restore(entry_id)
-        if len(text) > max_chars:
-            return text[:max_chars] + f"\n[... {len(text) - max_chars} more characters not shown; entry {entry_id} is {len(text)} characters]"
-        return text
+        return run_restore(arguments, max_chars, self.get, self.restore)
 
     # ------------------------------------------------------------------ optional embeddings
 
     def _chunks(self, text: str) -> list[str]:
-        size = self._embed_chunk
-        parts = [text[i : i + size] for i in range(0, len(text), size)] or [text]
-        if len(parts) > self._embed_max_chunks:
-            k = self._embed_max_chunks
-            idx = sorted({round(i * (len(parts) - 1) / (k - 1)) for i in range(k)}) if k > 1 else [0]
-            parts = [parts[i] for i in idx]
-        return parts
-
-    def _warn_embedder(self, exc: BaseException) -> None:
-        self._embed_retry_at = time.monotonic() + 30.0
-        warnings.warn(f"embedder failed ({type(exc).__name__}); search continues on keywords for 30 s", RuntimeWarning, stacklevel=4)
+        return self._embeddings.chunks(text)
 
     def sync_embeddings(self, max_entries: Optional[int] = None) -> int:
         """Embed entries that have no vectors yet (or whose text was corrected). Returns how many were embedded.
@@ -500,63 +366,14 @@ class NutCracker:
         Called automatically by :meth:`search`; call it yourself after each turn to spread the cost, or once after
         ``load()``. Summaries and quarantined entries are skipped. Does nothing without an ``embedder``.
         """
-        if self._embedder is None or time.monotonic() < self._embed_retry_at:
-            return 0
-        done = 0
-        pending = [i for i in range(1, len(self) + 1) if i not in self._embedded]
-        if max_entries is not None:
-            pending = pending[:max_entries]
-        batch: list[tuple[int, list[str]]] = []
-
-        def flush() -> bool:
-            nonlocal done
-            if not batch:
-                return True
-            texts = [t for _, cs in batch for t in cs]
-            try:
-                vecs = self._embedder(texts)
-                if len(vecs) != len(texts):
-                    raise ValueError("embedder returned a different number of vectors than texts")
-            except Exception as exc:
-                self._warn_embedder(exc)
-                batch.clear()
-                return False
-            pos = 0
-            for eid, cs in batch:
-                part = [list(map(float, v)) for v in vecs[pos : pos + len(cs)]]
-                pos += len(cs)
-                try:
-                    _call(self._core.set_vectors, eid, part)
-                except NutCrackerError as exc:
-                    self._warn_embedder(exc)
-                    batch.clear()
-                    return False
-                self._embedded.add(eid)
-                done += 1
-            batch.clear()
-            return True
-
-        for eid in pending:
-            info = self.get(eid)
-            if info.kind == "summary" or info.quarantined is not None:
-                self._embedded.add(eid)
-                continue
-            batch.append((eid, self._chunks(self.restore(eid))))
-            if sum(len(cs) for _, cs in batch) >= self._embed_batch and not flush():
-                return done
-        flush()
-        return done
-
-    def _embed_query(self, query: str) -> Optional[list[float]]:
-        if time.monotonic() < self._embed_retry_at:
-            return None
-        self.sync_embeddings()
-        try:
-            v = self._embedder([query])[0]
-            return [float(x) for x in v]
-        except Exception as exc:
-            self._warn_embedder(exc)
-            return None
+        return self._embeddings.sync(
+            max_entries,
+            entry_count=lambda: len(self),
+            get=self.get,
+            restore=self.restore,
+            chunks=self._chunks,
+            set_vectors=lambda entry_id, vectors: _call(self._core.set_vectors, entry_id, vectors),
+        )
 
     SEARCH_TOOL_NAME = "search_context"
 
@@ -567,18 +384,7 @@ class NutCracker:
         know which. ``search_context`` takes words, a name or a number and returns ranked entry ids with a short snippet.
         Answer calls with :meth:`run_search_tool`.
         """
-        p = provider or self._profile.provider
-        desc = (
-            "Find earlier conversation entries (including ones cleared or left out to save space) that match "
-            "your words. Returns entry ids with a short snippet; then call restore_context with an id "
-            "to read the whole entry. Keyword search: use distinctive words, names or numbers from what you remember."
-        )
-        schema = {"type": "object", "properties": {"query": {"type": "string", "description": "words, an identifier or a number that was in the entry"}}, "required": ["query"]}
-        if p == "anthropic":
-            return {"name": self.SEARCH_TOOL_NAME, "description": desc, "input_schema": schema}
-        if p == "google":
-            return {"function_declarations": [{"name": self.SEARCH_TOOL_NAME, "description": desc, "parameters": schema}]}
-        return {"type": "function", "function": {"name": self.SEARCH_TOOL_NAME, "description": desc, "parameters": schema}}
+        return search_definition(provider or self._profile.provider, self.SEARCH_TOOL_NAME)
 
     def search(self, query: str, limit: int = 5, *, channels: int = 15) -> list[SearchHit]:
         """Find stored entries by words, identifiers or a natural-language question — no exact text needed.
@@ -592,8 +398,8 @@ class NutCracker:
         if not isinstance(query, str) or not query.strip():
             raise InvalidEntryError("INVALID_ENTRY", "query must be a non-empty string")
         qvec = None
-        if self._embedder is not None and channels & 8:
-            qvec = self._embed_query(_clean(query))
+        if self._embeddings.enabled and channels & 8:
+            qvec = self._embeddings.embed_query(_clean(query), sync=self.sync_embeddings)
         rows = json.loads(_call(self._core.search, _clean(query), int(limit), int(channels), qvec))
         return [SearchHit(r["id"], r["kind"], r["role"], r["tool_name"], r["score"], tuple(r["channels"]), r["snippet"]) for r in rows]
 
@@ -603,21 +409,7 @@ class NutCracker:
         Safe by construction (see :meth:`search`); errors are short texts, never exceptions. Each line names the entry
         id to pass to ``restore_context``.
         """
-        try:
-            args = json.loads(arguments) if isinstance(arguments, str) else dict(arguments)
-            q = args["query"]
-            if not isinstance(q, str) or not q.strip():
-                raise TypeError
-        except (ValueError, KeyError, TypeError):
-            return "error: expected arguments like {\"query\": \"words that were in the entry\"}"
-        hits = self.search(q, limit=max(1, min(int(max_hits), 20)))
-        if not hits:
-            return "no matches (try fewer or different words, or an identifier such as a name or number)"
-        out = []
-        for h in hits:
-            what = h.kind + (f" {h.tool_name}" if h.tool_name else "")
-            out.append(f"entry {h.id} ({what}): ...{h.snippet}...")
-        return "\n".join(out)
+        return run_search(arguments, max_hits, self.search)
 
     # ------------------------------------------------------------------ reading
 
@@ -651,40 +443,16 @@ class NutCracker:
         ``view.alerts`` and go to ``on_alert``.
         """
         with self._build_lock:  # keeps build order == sequence order, so explain() can never describe another build
-            focus = None
-            if time_range is not None and task is None and query is None:
-                task = ""
-            if task is not None or query is not None:
-                if not 0.0 <= float(min_relevance) <= 1.0:
-                    raise InvalidEntryError("INVALID_ENTRY", "min_relevance must be between 0 and 1")
-                tr = None
-                if time_range is not None:
-                    lo, hi = _epoch(time_range[0]), _epoch(time_range[1], end=True)
-                    if lo is None or hi is None or lo > hi:
-                        raise InvalidEntryError("INVALID_ENTRY", "time_range must be (start, end) with start <= end")
-                    tr = [lo, hi]
-                focus = json.dumps({"task": task or "", "query": query or "", "query_weight": float(query_weight),
-                                    "min_relevance": float(min_relevance), "time_range": tr,
-                                    "time_strict": bool(time_strict)})
+            focus = encode_focus(task, query, min_relevance, query_weight, time_range, time_strict)
             raw = json.loads(_call(self._core.build, focus))
             self._seq += 1
             seq = self._seq
             view = self._make_view(raw, seq)
-        diagnoses: list[Diagnosis] = []
-        for n, item in enumerate(require or ()):
-            label, needle = item if isinstance(item, tuple) else (f"required[{n}]", item)
-            diagnoses.append(self.why_missing(needle, label=label, view=view))
-        alerts = self.alerts(view, diagnoses=diagnoses)
-        view.alerts = tuple(alerts)
-        view.diagnoses = tuple(diagnoses)
+        diagnoses, alerts = attach_diagnostics(view, require, self.why_missing, self.alerts)
         for a in alerts:
             self._emit(a)
-        if strict and any(not d.present for d in diagnoses):
-            err = RequiredFactMissingError(
-                "REQUIRED_FACT_MISSING", f"{sum(not d.present for d in diagnoses)} required fact(s) are not in the view"
-            )
-            err.diagnoses = tuple(d for d in diagnoses if not d.present)
-            raise err
+        if strict:
+            require_present(diagnoses)
         return view
 
     def _emit(self, alert: Alert) -> None:
@@ -723,63 +491,7 @@ class NutCracker:
 
     def alerts(self, view: View, *, diagnoses: Sequence[Diagnosis] = ()) -> list[Alert]:
         """Structured alerts for ``view`` (also available as ``view.alerts`` after ``build()``)."""
-        r = view.report
-        rid = r.view_digest[:12]
-        out: list[Alert] = []
-        for d in diagnoses:
-            if not d.present:
-                ids = tuple(sorted({f.entry_id for f in d.findings if f.entry_id}))
-                out.append(Alert(
-                    "REQUIRED_FACT_MISSING", "critical", rid, d.findings[0].stage if d.findings else "ingest", ids,
-                    f"required fact {d.label or d.needle_digest!r} is not in the view: " + ", ".join(sorted(set(d.codes))),
-                    d.findings[0].action if d.findings else "", {"needle_digest": d.needle_digest, "codes": list(d.codes)},
-                ))
-        if r.clearing.get("type") == "degraded":
-            shortened = tuple(i.id for i in view.items if i.state == "cleared")
-            out.append(Alert(
-                "BUDGET_DEGRADED", "warning", rid, "selection", shortened[:50],
-                f"the recent entries did not fit the budget: {r.clearing['count']} recent tool entries were shortened for this view "
-                f"only (saved {r.clearing['tokens_saved']} tokens)",
-                "Raise max_input_tokens, lower keep_recent, or give the model restore_tool()/search_tool() to read them on demand.",
-                {"count": r.clearing["count"], "tokens_saved": r.clearing["tokens_saved"]},
-            ))
-        budget_ids = view.excluded_ids("BUDGET")
-        ratio = r.tokens_in_view / max(1, r.available_input_tokens)
-        if ratio >= 0.9 or budget_ids or (r.estimate_only and ratio >= 0.8):
-            out.append(Alert(
-                "CONTEXT_BUDGET_RISK", "warning", rid, "selection", budget_ids[:50],
-                f"view uses {r.tokens_in_view} of {r.available_input_tokens} tokens ({ratio:.0%})"
-                + (f"; {len(budget_ids)} entries left out for budget" if budget_ids else "")
-                + ("; counts are approximate" if r.estimate_only else ""),
-                "Check the real count with check()/build_checked(), compact() older entries, or raise the budget.",
-                {"ratio": round(ratio, 4), "excluded_for_budget": len(budget_ids), "estimate_only": r.estimate_only},
-            ))
-        tainted = view.excluded_ids("DERIVED_FROM_QUARANTINED")
-        if tainted:
-            out.append(Alert(
-                "TAINT_PROPAGATION", "critical", rid, "filter", tainted[:50],
-                f"{len(tainted)} entries were removed because they derive from quarantined content",
-                "Review them with why_missing(); release the source if the quarantine was a mistake.",
-                {"removed": len(tainted)},
-            ))
-        untrusted_summaries = tuple(i.id for i in view.items if i.kind == "summary" and i.trust == "untrusted")
-        if untrusted_summaries:
-            out.append(Alert(
-                "TAINT_PROPAGATION", "warning", rid, "compaction", untrusted_summaries[:50],
-                f"{len(untrusted_summaries)} summaries in the view were built from untrusted content (they are wrapped)",
-                "Quarantine a source to remove every summary built from it.",
-                {"untrusted_summaries": len(untrusted_summaries)},
-            ))
-        age = profiles.age_days(self._profile)
-        if age > profiles.STALE_AFTER_DAYS:
-            out.append(Alert(
-                "PROVIDER_PROFILE_STALE", "warning", rid, "policy", (),
-                f"model profile {self._profile.id!r} was read from provider documentation {age} days ago "
-                f"(limit {profiles.STALE_AFTER_DAYS})",
-                "Verify limits with the provider and profiles.register() an updated ModelProfile.",
-                {"as_of": self._profile.as_of, "verified": self._profile.verified, "age_days": age},
-            ))
-        return out
+        return collect_alerts(view, diagnoses, self._profile)
 
     def request(self, view: Optional[View] = None, **options: Any) -> dict[str, Any]:
         """The request body for the model's provider (Claude, Gemini or OpenAI), built from the view.
@@ -810,8 +522,7 @@ class NutCracker:
             actual = providers.gemini_count(view, client, p.id)
         else:
             raise InvalidEntryError("INVALID_ENTRY", "no counting endpoint is wired for this provider")
-        r = view.report
-        return CheckResult(r.tokens_in_view, actual, r.available_input_tokens, actual <= r.available_input_tokens)
+        return check_result(view, actual)
 
     def build_checked(
         self,
@@ -836,23 +547,16 @@ class NutCracker:
         try:
             for round_no in range(max_rounds + 1):
                 view = self.build(require=require, strict=strict)
-                res = dataclasses.replace(self.check(view, client, tools=tools), available_tokens=target)
-                res = dataclasses.replace(res, fits=res.actual_tokens <= target)
-                view.check = res
+                res = apply_budget_check(view, self.check(view, client, tools=tools), target)
                 if res.fits:
                     return view
                 if round_no == max_rounds:
                     break
-                tight = int(view.report.tokens_in_view * (target / max(1, res.actual_tokens)) * (1.0 - headroom))
-                if tight < 1:
+                policy = tighten_policy(policy, view, res, target, headroom)
+                if policy is None:
                     break
-                policy = dataclasses.replace(policy, max_input_tokens=tight + policy.reserved_output_tokens)
                 self.policy = policy
-            raise BudgetExceededError(
-                "BUDGET_EXCEEDED",
-                f"provider counts {res.actual_tokens} tokens but only {res.available_tokens} are available "
-                f"after {max_rounds} rebuilds",
-            )
+            raise budget_error(res, max_rounds)
         finally:
             if self.policy != original:
                 self.policy = original
@@ -872,7 +576,7 @@ class NutCracker:
         name = self._spec[0]
         theirs = sum(provider(t) for t in texts)
         ours = sum(_call(_core.count_tokens, name, t) for t in texts)
-        scale = min(3.0, max(0.5, theirs / max(1, ours) * margin))
+        scale = calibration_scale(theirs, ours, margin)
         self._spec = (name, scale, False)
         return scale
 
@@ -917,27 +621,17 @@ class NutCracker:
 
     # ------------------------------------------------------------------ persistence
 
+    def close_audit(self) -> None:
+        """Release the audit file lock and refuse further audited writes on this engine.
+
+        Reads, builds and saves remain available. Repeated calls and calls on an unaudited
+        engine have no effect.
+        """
+        _call(self._core.close_audit)
+
     def save(self, path: Optional[Union[str, "os.PathLike[str]"]] = None) -> Optional[str]:
         """Serialize the whole session (it contains your text). Writes to ``path`` or returns JSON."""
-        data = _call(self._core.save)
-        if path is None:
-            return data
-        # Sessions contain your text: create the file private (mkstemp is 0600) and swap it in atomically.
-        target = os.path.abspath(os.fspath(path))
-        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".nutcracker-", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, target)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
-        return None
+        return save_session(self._core, path)
 
     @classmethod
     def load(
@@ -948,65 +642,33 @@ class NutCracker:
         token_counter: Optional[TokenCounter] = None,
         tokenizer: Optional[str] = "auto",
         embedder: Optional[Callable[[list[str]], Sequence[Sequence[float]]]] = None,
+        audit_path: Optional[Union[str, "os.PathLike[str]"]] = None,
     ) -> "NutCracker":
         """Load a session from a file path or from JSON returned by ``save()``.
 
-        Vectors are not saved: pass ``embedder`` again and they are rebuilt lazily on the first search."""
-        text = str(source)
-        if not text.lstrip().startswith("{"):
-            try:
-                with open(source, encoding="utf-8") as f:
-                    text = f.read()
-            except UnicodeDecodeError:
-                raise BadSessionError("BAD_SESSION", "the session file is not valid UTF-8 text; it is corrupt or not a session") from None
-        loaded = _call(_core.Core.load, text)
-        policy = Policy.from_dict(json.loads(_call(loaded.policy)))
+        Pass ``embedder`` again to rebuild vectors lazily on the first search.
+        Audit configuration is not saved. Pass ``audit_path`` on every load that should
+        record the load and subsequent content changes. File-backed audit requires a
+        local Unix filesystem.
+        """
+        text = read_session(source)  # read once, so both replays below see the same session
+        try:
+            core, policy = load_session(text)
+        except InvalidPolicyError:
+            if audit_path is None:
+                raise
+            # An audited load reports a bad saved policy as BAD_SESSION, before it opens the audit file.
+            load_session(text, audit_path)
+            raise
+        # Validate the options before the audited load records the load and locks the audit file.
         self = cls(model=model, policy=policy, token_counter=token_counter, tokenizer=tokenizer, embedder=embedder)
-        self._core = loaded
+        if audit_path is not None:
+            core, _ = load_session(text, audit_path)
+        self._core = core
         return self
 
     def __repr__(self) -> str:
         return f"NutCracker(model={self._profile.id!r}, entries={len(self)})"
-
-
-_ROW_TYPES: dict[str, tuple] = {
-    "role": (str,), "content": (str,), "kind": (str, type(None)), "tool_name": (str, type(None)),
-    "tool_call_id": (str, type(None)), "trust": (str, type(None)), "pinned": (bool,), "importance": (int,),
-    "tokens": (int, type(None)), "approx": (bool,), "derived_from": (list, tuple, type(None)),
-    "timestamp": (int, type(None)), "version_key": (str, type(None)), "keys": (list, tuple, type(None)),
-}
-
-
-def _epoch(value: Any, *, end: bool = False) -> Optional[int]:
-    """Unix seconds from int/float/datetime/date (a date means its start, or its last second with ``end``)."""
-    import datetime as _dt
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        raise InvalidEntryError("INVALID_ENTRY", "timestamp must be a number, datetime or date")
-    if isinstance(value, (int, float)):
-        return int(value)
-    if isinstance(value, _dt.datetime):
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=_dt.timezone.utc)
-        return int(value.timestamp())
-    if isinstance(value, _dt.date):
-        t = _dt.datetime(value.year, value.month, value.day, tzinfo=_dt.timezone.utc)
-        return int(t.timestamp()) + (86_399 if end else 0)
-    raise InvalidEntryError("INVALID_ENTRY", "timestamp must be a number, datetime or date")
-
-
-def _validate_row(i: int, row: Mapping[str, Any]) -> None:
-    """Check field names and types before anything is stored. Messages name the field, never the value."""
-    for k, v in row.items():
-        types = _ROW_TYPES.get(k)
-        if types is None:
-            raise InvalidEntryError("INVALID_ENTRY", f"entry {i}: unknown field {k!r}")
-        if not isinstance(v, types) or (isinstance(v, bool) and bool not in types and k in ("importance", "tokens")):
-            raise InvalidEntryError("INVALID_ENTRY", f"entry {i}: field {k!r} must be {' or '.join(t.__name__ for t in types)}")
-    for k in ("role", "content"):
-        if k not in row:
-            raise InvalidEntryError("INVALID_ENTRY", f"entry {i}: missing field {k!r}")
 
 
 #: Backward-compatible name used before the project was called Nutcracker.

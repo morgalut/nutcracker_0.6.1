@@ -1,0 +1,10 @@
+[package]
+name = "context-planner"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+context-domain = { path = "../context-domain" }
+rustc-hash = "2"
+thiserror = "2"

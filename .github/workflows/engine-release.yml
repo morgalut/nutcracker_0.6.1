@@ -97,12 +97,18 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: nutcracker-engine-src/dist, merge-multiple: true }
       - run: python -m pip install pytest
-      - run: "python -m pip install --find-links dist --only-binary=:all: nutcracker-ai openai langchain-core"
+      - run: python -m pip install --no-index --find-links dist --only-binary=:all: --no-deps nutcracker-ai
+      - run: "python -m pip install --only-binary=:all: nutcracker-ai[anthropic,google,mcp] openai langchain-core"
+      - run: nutcracker mcp --help
       - name: tests against the installed wheel
         shell: bash
         run: |
-          cp -r python/tests "$RUNNER_TEMP/tests"
-          cd "$RUNNER_TEMP" && python -I -m pytest -q tests
+          TEST_ROOT="$RUNNER_TEMP/engine-wheel-tests"
+          mkdir -p "$TEST_ROOT/python" "$TEST_ROOT/tests"
+          cp -r python/tests "$TEST_ROOT/python/tests"
+          cp -r tests/fixtures "$TEST_ROOT/tests/fixtures"
+          cp -r evals "$TEST_ROOT/evals"
+          cd "$TEST_ROOT" && python -I -m pytest -q python/tests
 
   publish:
     if: startsWith(github.ref, 'refs/tags/engine-v')

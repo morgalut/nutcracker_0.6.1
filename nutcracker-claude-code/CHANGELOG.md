@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0 — shared output runtime
+
+* Output capture, gists, command deltas, and retrieval share the engine's output runtime.
+* When the installed engine lacks that runtime, the plugin skips output capture and setup checks for an updated engine.
+
 ## 0.7.0 — install for any Claude Code user
 * **New:** marketplace install (`/plugin marketplace add morgalut/nutcracker_0.6.1`, `/plugin install nutcracker@nutcracker`).
 * **New:** `/nutcracker:setup` + `scripts/setup.py`: installs the engine into `~/.nutcracker/venv`; `scripts/run.sh`

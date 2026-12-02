@@ -1,0 +1,635 @@
+diff --git a/nutcracker-engine-src/crates/application/context-application/src/ports.rs b/nutcracker-engine-src/crates/application/context-application/src/ports.rs
+--- a/nutcracker-engine-src/crates/application/context-application/src/ports.rs
++++ b/nutcracker-engine-src/crates/application/context-application/src/ports.rs
+@@ -94,7 +94,7 @@
+ }
+ 
+ /// Durable audit port. `append` must be idempotent for the same
+-/// (tenant, idempotency_key, request_digest) and must only return `Ok` once the record is
++/// (tenant, principal, idempotency_key, request_digest) and must only return `Ok` once the record is
+ /// durable. Repositories call it BEFORE publishing a commit and fail closed on error.
+ pub trait AuditSink: Send + Sync {
+     fn append(&self, record: &DurableAuditRecord) -> Result<(), AuditSinkError>;
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/src/error.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/src/error.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-audit/src/error.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/src/error.rs
+@@ -4,6 +4,8 @@
+ pub enum AuditError {
+     #[error("invalid audit record")]
+     Invalid,
++    #[error("invalid audit store path")]
++    InvalidPath,
+     #[error("audit idempotency or lease conflict")]
+     Conflict,
+     #[error("audit store is corrupt")]
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/src/lib.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/src/lib.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-audit/src/lib.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/src/lib.rs
+@@ -1,11 +1,17 @@
+ //! Local persistent audit/outbox store.
+ //!
+-//! * One exclusive owner per file: `open` takes an advisory OS lock (`<path>.lock`) that is
+-//!   released automatically on drop or process death, so a second handle fails with
+-//!   [`AuditError::Locked`] instead of silently overwriting the first.
++//! * One exclusive owner per file. The full filename plus `.ctxlock` names its exclusive
++//!   lock. A shared legacy `.lock` lock excludes older writers using the same legacy path.
++//!   Locks are released when the last handle drops or the process exits.
++//! * The data path must name a regular file or a new file. File symlinks and names ending in
++//!   `.lock`, `.tmp`, `.ctxlock`, `.ctxtmp` (case-insensitive), a dot or a space are rejected.
++//!   Stop all owners before migrating such paths and configure the real file path for
++//!   mixed-version use. Hard-link aliases, path swaps after open and network filesystems
++//!   are outside the locking guarantee.
+ //! * Audit records and their outbox entries are written in ONE atomic snapshot replacement
+ //!   (write temp, fsync, rename, fsync directory) and the snapshot is integrity-checked on open.
+-//! * Event ids and idempotency keys are scoped per tenant.
++//! * Event ids are tenant-scoped. Idempotency keys are scoped by tenant and principal.
++//!   Use older binaries only for reads once multiple principals share a key in a snapshot.
+ //! * Implements [`AuditSink`](context_application::ports::AuditSink), so a repository can make
+ //!   audit mandatory inside its commit.
+ //!
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/src/snapshot.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/src/snapshot.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-audit/src/snapshot.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/src/snapshot.rs
+@@ -7,6 +7,8 @@
+     /// Keyed by `tenant\0event_id`.
+     pub(super) audit: BTreeMap<String, AuditEvent>,
+     pub(super) outbox: BTreeMap<String, Delivery>,
++    /// Per tenant, the first principal uses the bare key and later principals use
++    /// `principal\0key`. The bare key's owner is resolved from its audit receipt.
+     pub(super) keys: BTreeMap<String, BTreeMap<String, (String, AppendReceipt)>>,
+     pub(super) next_token: u64,
+ }
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/mod.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/mod.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/mod.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/mod.rs
+@@ -5,8 +5,9 @@
+     snapshot::{composite, Snapshot},
+ };
+ use std::{
++    ffi::OsStr,
+     fs::{self, File, OpenOptions, TryLockError},
+-    io::Write,
++    io::{self, Write},
+     path::{Path, PathBuf},
+     sync::{Arc, Mutex},
+ };
+@@ -17,11 +18,71 @@
+     !v.trim().is_empty() && v.len() <= 256 && !v.chars().any(char::is_control)
+ }
+ 
++fn validate_name(name: &OsStr) -> Result<(), AuditError> {
++    let name = name.to_string_lossy().to_ascii_lowercase();
++    if [".lock", ".tmp", ".ctxlock", ".ctxtmp", ".", " "]
++        .iter()
++        .any(|suffix| name.ends_with(suffix))
++    {
++        return Err(AuditError::InvalidPath);
++    }
++    Ok(())
++}
++
++fn resolve_path(path: &Path) -> Result<PathBuf, AuditError> {
++    let name = path.file_name().ok_or(AuditError::InvalidPath)?;
++    validate_name(name)?;
++    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
++    let parent = parent.unwrap_or_else(|| Path::new("."));
++    fs::create_dir_all(parent).map_err(|_| AuditError::Storage)?;
++    let path = fs::canonicalize(parent)
++        .map_err(|_| AuditError::Storage)?
++        .join(name);
++
++    match fs::symlink_metadata(&path) {
++        Ok(metadata) if metadata.is_file() => {
++            let path = fs::canonicalize(path).map_err(|_| AuditError::Storage)?;
++            validate_name(path.file_name().ok_or(AuditError::InvalidPath)?)?;
++            Ok(path)
++        }
++        Ok(_) => Err(AuditError::InvalidPath),
++        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(path),
++        Err(_) => Err(AuditError::Storage),
++    }
++}
++
++fn side_path(path: &Path, suffix: &str) -> PathBuf {
++    let mut name = path.as_os_str().to_os_string();
++    name.push(suffix);
++    name.into()
++}
++
++fn open_lock(path: &Path, shared: bool) -> Result<File, AuditError> {
++    let file = OpenOptions::new()
++        .create(true)
++        .truncate(false)
++        .read(true)
++        .write(true)
++        .open(path)
++        .map_err(|_| AuditError::Storage)?;
++    let result = if shared {
++        file.try_lock_shared()
++    } else {
++        file.try_lock()
++    };
++    match result {
++        Ok(()) => Ok(file),
++        Err(TryLockError::WouldBlock) => Err(AuditError::Locked),
++        Err(TryLockError::Error(_)) => Err(AuditError::Storage),
++    }
++}
++
+ struct Owned {
+     path: PathBuf,
+     inner: Mutex<Snapshot>,
+     // Held for the lifetime of the store; the OS releases the lock when it drops.
+     _lock: File,
++    _legacy_lock: File,
+ }
+ 
+ #[derive(Clone)]
+@@ -30,32 +91,22 @@
+ }
+ impl AuditStore {
+     pub fn open(path: impl AsRef<Path>) -> Result<Self, AuditError> {
+-        let path = path.as_ref().to_path_buf();
+-        let parent = path.parent().ok_or(AuditError::Storage)?;
+-        fs::create_dir_all(parent).map_err(|_| AuditError::Storage)?;
+-
+-        let lock = OpenOptions::new()
+-            .create(true)
+-            .truncate(false)
+-            .write(true)
+-            .open(path.with_extension("lock"))
+-            .map_err(|_| AuditError::Storage)?;
+-        match lock.try_lock() {
+-            Ok(()) => {}
+-            Err(TryLockError::WouldBlock) => return Err(AuditError::Locked),
+-            Err(TryLockError::Error(_)) => return Err(AuditError::Storage),
+-        }
+-
+-        let snapshot = if path.exists() {
+-            decode(&fs::read(&path).map_err(|_| AuditError::Storage)?)?
+-        } else {
+-            Snapshot::default()
++        let path = resolve_path(path.as_ref())?;
++        let lock = open_lock(&side_path(&path, ".ctxlock"), false)?;
++        // Older versions lock this name exclusively. Siblings can share it.
++        let legacy_lock = open_lock(&path.with_extension("lock"), true)?;
++
++        let snapshot = match fs::read(&path) {
++            Ok(bytes) => decode(&bytes)?,
++            Err(err) if err.kind() == io::ErrorKind::NotFound => Snapshot::default(),
++            Err(_) => return Err(AuditError::Storage),
+         };
+         Ok(Self {
+             shared: Arc::new(Owned {
+                 path,
+                 inner: Mutex::new(snapshot),
+                 _lock: lock,
++                _legacy_lock: legacy_lock,
+             }),
+         })
+     }
+@@ -77,16 +128,21 @@
+         let parent = path.parent().ok_or(AuditError::Storage)?;
+         let bytes = encode(next)?;
+         // We hold the exclusive file lock, so a leftover temp file is ours from a crash.
+-        let tmp = path.with_extension("tmp");
+-        let _ = fs::remove_file(&tmp);
++        let tmp = side_path(path, ".ctxtmp");
++        match fs::remove_file(&tmp) {
++            Ok(()) => {}
++            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
++            Err(_) => return Err(AuditError::Storage),
++        }
++        let mut file = OpenOptions::new()
++            .write(true)
++            .create_new(true)
++            .open(&tmp)
++            .map_err(|_| AuditError::Storage)?;
+         let result = (|| {
+-            let mut file = OpenOptions::new()
+-                .write(true)
+-                .create_new(true)
+-                .open(&tmp)
+-                .map_err(|_| AuditError::Storage)?;
+             file.write_all(&bytes).map_err(|_| AuditError::Storage)?;
+             file.sync_all().map_err(|_| AuditError::Storage)?;
++            drop(file);
+             fs::rename(&tmp, path).map_err(|_| AuditError::Storage)?;
+             File::open(parent)
+                 .and_then(|d| d.sync_all())
+@@ -100,7 +156,7 @@
+     }
+ 
+     /// Appends an audit event and its outbox entry atomically.
+-    /// Idempotent per (tenant, key): the same key with the same digest returns the original
++    /// Idempotent per (tenant, principal, key): the same key with the same digest returns the original
+     /// receipt (the digest fingerprints the request, so a retry may carry a fresh event id);
+     /// the same key with a different digest is a conflict.
+     pub fn append(
+@@ -127,12 +183,32 @@
+         }
+         self.change(|s| {
+             let tenant = event.tenant_id.clone();
+-            if let Some((prior, receipt)) = s.keys.get(&tenant).and_then(|keys| keys.get(key)) {
+-                return if prior == digest {
+-                    Ok(receipt.clone())
++            let scoped_key = composite(&event.principal_id, key);
++            let mut storage_key = key.to_owned();
++            if let Some(keys) = s.keys.get(&tenant) {
++                let existing = if let Some(scoped) = keys.get(&scoped_key) {
++                    Some(scoped)
++                } else if let Some(bare) = keys.get(key) {
++                    let owner = s
++                        .audit
++                        .get(&composite(&tenant, &bare.1.event_id))
++                        .ok_or(AuditError::Corrupt)?;
++                    if owner.principal_id == event.principal_id {
++                        Some(bare)
++                    } else {
++                        storage_key = scoped_key;
++                        None
++                    }
+                 } else {
+-                    Err(AuditError::Conflict)
++                    None
+                 };
++                if let Some((prior, receipt)) = existing {
++                    return if prior == digest {
++                        Ok(receipt.clone())
++                    } else {
++                        Err(AuditError::Conflict)
++                    };
++                }
+             }
+             let ck = composite(&tenant, &event.event_id);
+             if s.audit.contains_key(&ck) {
+@@ -155,7 +231,7 @@
+             s.keys
+                 .entry(tenant)
+                 .or_default()
+-                .insert(key.to_owned(), (digest.to_owned(), receipt.clone()));
++                .insert(storage_key, (digest.to_owned(), receipt.clone()));
+             Ok(receipt)
+         })
+     }
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/tests/audit_contract.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/tests/audit_contract.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-audit/tests/audit_contract.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/tests/audit_contract.rs
+@@ -235,10 +235,15 @@
+ fn m5b3_015_stale_temp_file_from_a_crash_does_not_wedge_the_store() {
+     let (s, p) = store();
+     drop(s);
+-    std::fs::write(p.with_extension("tmp"), b"half-written").unwrap();
++    let tmp = p.with_file_name(format!(
++        "{}.ctxtmp",
++        p.file_name().unwrap().to_str().unwrap()
++    ));
++    std::fs::write(&tmp, b"half-written").unwrap();
+     let s = AuditStore::open(&p).unwrap();
+     s.append(event("a"), "key", "digest").unwrap();
+     assert_eq!(s.audit_count(), 1);
++    assert!(!tmp.exists());
+ }
+ 
+ #[test]
+@@ -359,3 +364,293 @@
+     assert!(repo.read_current(&alice, id).unwrap().is_some());
+     assert_eq!(repo.audit_count(), 1);
+ }
++
++#[test]
++fn m5b4_001_sibling_data_files_do_not_share_side_files() {
++    let (first, path) = isolated_store();
++    let sibling = path.with_extension("log");
++    let second = AuditStore::open(&sibling).unwrap();
++    first.append(event("first"), "key", "digest").unwrap();
++    second.append(event("second"), "key", "digest").unwrap();
++    drop((first, second));
++
++    for (path, expected) in [(path, "first"), (sibling, "second")] {
++        let reopened = AuditStore::open(path).unwrap();
++        let events = reopened.events_for_tenant("tenant-a");
++        assert_eq!(events.len(), 1);
++        assert_eq!(events[0].event_id, expected);
++    }
++}
++
++#[test]
++fn m5b4_002_reserved_names_are_rejected_without_touching_files() {
++    let (_, path) = isolated_store();
++    let dir = path.parent().unwrap();
++    let old_data = dir.join("x.tmp");
++    std::fs::write(&old_data, b"old data").unwrap();
++    let before = std::fs::read_dir(dir).unwrap().count();
++    for name in [
++        "x.tmp",
++        "X.TMP",
++        "x.lock",
++        "x.ctxlock",
++        "x.ctxtmp",
++        "x.",
++        "x ",
++    ] {
++        assert!(matches!(
++            AuditStore::open(dir.join(name)),
++            Err(AuditError::InvalidPath)
++        ));
++    }
++    assert!(matches!(
++        AuditStore::open(dir),
++        Err(AuditError::InvalidPath)
++    ));
++    assert!(matches!(AuditStore::open(""), Err(AuditError::InvalidPath)));
++    assert_eq!(std::fs::read(old_data).unwrap(), b"old data");
++    assert_eq!(std::fs::read_dir(dir).unwrap().count(), before);
++}
++
++fn legacy_lock_file(path: &std::path::Path) -> std::fs::File {
++    std::fs::OpenOptions::new()
++        .create(true)
++        .truncate(false)
++        .write(true)
++        .open(path.with_extension("lock"))
++        .unwrap()
++}
++
++#[test]
++fn m5b4_003_legacy_exclusive_lock_blocks_the_new_store() {
++    let (store, path) = isolated_store();
++    drop(store);
++    let legacy = legacy_lock_file(&path);
++    legacy.try_lock().unwrap();
++    assert!(matches!(AuditStore::open(&path), Err(AuditError::Locked)));
++    drop(legacy);
++    assert!(AuditStore::open(path).is_ok());
++}
++
++#[test]
++fn m5b4_004_new_store_blocks_a_legacy_exclusive_lock() {
++    let (first, path) = isolated_store();
++    let second = AuditStore::open(path.with_extension("log")).unwrap();
++    let legacy = legacy_lock_file(&path);
++    assert!(matches!(
++        legacy.try_lock(),
++        Err(std::fs::TryLockError::WouldBlock)
++    ));
++    drop(first);
++    assert!(matches!(
++        legacy.try_lock(),
++        Err(std::fs::TryLockError::WouldBlock)
++    ));
++    drop(second);
++    legacy.try_lock().unwrap();
++}
++
++#[test]
++fn m5b4_005_extensionless_store_coexists_with_a_sibling() {
++    let (_first, path) = isolated_store();
++    assert!(AuditStore::open(path.with_extension("")).is_ok());
++}
++
++#[test]
++fn m5b4_006_directory_aliases_are_one_owner() {
++    let (_store, path) = isolated_store();
++    let dir = path.parent().unwrap();
++    let name = path.file_name().unwrap();
++    assert!(matches!(
++        AuditStore::open(dir.join(".").join(name)),
++        Err(AuditError::Locked)
++    ));
++    #[cfg(unix)]
++    {
++        let alias = dir.join("alias");
++        std::os::unix::fs::symlink(dir, &alias).unwrap();
++        assert!(matches!(
++            AuditStore::open(alias.join(name)),
++            Err(AuditError::Locked)
++        ));
++    }
++}
++
++#[cfg(unix)]
++#[test]
++fn m5b4_007_symlinked_data_file_is_refused() {
++    let (store, path) = isolated_store();
++    store.append(event("a"), "key", "digest").unwrap();
++    let before = std::fs::read(&path).unwrap();
++    for target in [&path, &path.with_file_name("missing")] {
++        let link = path.with_file_name(format!(
++            "{}.alias",
++            target.file_name().unwrap().to_str().unwrap()
++        ));
++        std::os::unix::fs::symlink(target, &link).unwrap();
++        assert!(matches!(
++            AuditStore::open(&link),
++            Err(AuditError::InvalidPath)
++        ));
++        assert_eq!(std::fs::read_link(link).unwrap(), *target);
++    }
++    assert_eq!(std::fs::read(path).unwrap(), before);
++}
++
++#[cfg(unix)]
++#[test]
++fn m5b4_009_non_utf8_data_names_get_distinct_side_files() {
++    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
++
++    let (_, path) = isolated_store();
++    let data = path.with_file_name(OsStr::from_bytes(b"a\xff.json"));
++    let sibling = path.with_file_name(OsStr::from_bytes(b"a\xff.log"));
++    let store = AuditStore::open(&data).unwrap();
++    let other = AuditStore::open(&sibling).unwrap();
++    store.append(event("a"), "key", "digest").unwrap();
++    other.append(event("b"), "key", "digest").unwrap();
++    assert!(matches!(AuditStore::open(data), Err(AuditError::Locked)));
++    assert!(matches!(AuditStore::open(sibling), Err(AuditError::Locked)));
++}
++
++#[test]
++fn m5b4_010_legacy_temp_name_is_never_deleted() {
++    let (store, path) = isolated_store();
++    let old_temp = path.with_extension("tmp");
++    std::fs::write(&old_temp, b"other store data").unwrap();
++    store.append(event("a"), "key", "digest").unwrap();
++    assert_eq!(std::fs::read(old_temp).unwrap(), b"other store data");
++}
++
++fn principal_event(id: &str, principal: &str) -> AuditEvent {
++    AuditEvent {
++        principal_id: principal.into(),
++        ..event(id)
++    }
++}
++
++#[test]
++fn m5b4_011_second_principal_same_key_same_digest_is_recorded() {
++    let (store, _) = store();
++    let alice = store.append(event("a"), "key", "digest").unwrap();
++    let bob = store
++        .append(principal_event("b", "bob"), "key", "digest")
++        .unwrap();
++    assert_ne!(alice, bob);
++    assert_eq!(store.audit_count(), 2);
++}
++
++#[test]
++fn m5b4_012_second_principal_other_digest_is_not_a_conflict() {
++    let (store, _) = store();
++    store.append(event("a"), "key", "digest").unwrap();
++    store
++        .append(principal_event("b", "bob"), "key", "other")
++        .unwrap();
++    assert_eq!(store.audit_count(), 2);
++}
++
++#[test]
++fn m5b4_013_each_principal_replays_its_own_receipt_after_reopen() {
++    let (store, path) = store();
++    let alice = store.append(event("a"), "key", "digest").unwrap();
++    let bob = store
++        .append(principal_event("b", "bob"), "key", "other")
++        .unwrap();
++    drop(store);
++    let reopened = AuditStore::open(path).unwrap();
++    for (principal, digest, receipt) in [("alice", "digest", alice), ("bob", "other", bob)] {
++        assert_eq!(
++            reopened.append(principal_event("retry", principal), "key", digest),
++            Ok(receipt)
++        );
++        assert_eq!(
++            reopened.append(principal_event("retry", principal), "key", "changed"),
++            Err(AuditError::Conflict)
++        );
++    }
++    assert_eq!(reopened.audit_count(), 2);
++}
++
++#[test]
++fn m5b4_014_existing_v2_snapshot_is_scoped_by_event_principal() {
++    let (store, path) = store();
++    drop(store);
++    std::fs::write(
++        &path,
++        include_str!("fixtures/snapshot-v2.txt").replace("\r\n", "\n"),
++    )
++    .unwrap();
++    let store = AuditStore::open(path).unwrap();
++    assert_eq!(
++        store
++            .append(event("retry"), "key", "digest")
++            .unwrap()
++            .event_id,
++        "a"
++    );
++    assert_eq!(
++        store.append(event("retry"), "key", "changed"),
++        Err(AuditError::Conflict)
++    );
++    store
++        .append(principal_event("b", "bob"), "key", "digest")
++        .unwrap();
++    assert_eq!(store.audit_count(), 2);
++}
++
++#[test]
++fn m5b4_015_legacy_event_without_principal_is_not_claimed_by_a_named_one() {
++    let (store, path) = store();
++    drop(store);
++    let legacy = r#"{"audit":{"a":{"event_id":"a","tenant_id":"tenant-a","kind":"k","correlation_id":"c","occurred_at_ms":1}},
++        "outbox":{},"keys":{"tenant-a":{"key":["digest",{"event_id":"a"}]}},"next_token":0}"#;
++    std::fs::write(&path, legacy).unwrap();
++    let store = AuditStore::open(path).unwrap();
++    assert_eq!(
++        store
++            .append(principal_event("retry", ""), "key", "digest")
++            .unwrap()
++            .event_id,
++        "a"
++    );
++    store.append(event("b"), "key", "digest").unwrap();
++    assert_eq!(store.audit_count(), 2);
++}
++
++#[test]
++fn m5b4_016_receipt_without_its_event_is_corrupt() {
++    let (store, path) = store();
++    drop(store);
++    let legacy = r#"{"audit":{},"outbox":{},"keys":{"tenant-a":{"key":["digest",{"event_id":"a"}]}},"next_token":0}"#;
++    std::fs::write(&path, legacy).unwrap();
++    let store = AuditStore::open(path).unwrap();
++    assert_eq!(
++        store.append(event("b"), "key", "digest"),
++        Err(AuditError::Corrupt)
++    );
++    assert_eq!(store.audit_count(), 0);
++}
++
++#[test]
++fn m5b4_017_repository_audits_both_principals() {
++    let (store, path) = isolated_store();
++    let tenant = TenantId::new();
++    let repo = MemoryRepository::new().with_audit_sink(Arc::new(store));
++    let subjects = ["alice", "bob"].map(|principal| {
++        let actor = user(tenant, principal);
++        let id = create_item(&repo, &actor, tenant, "shared-key").unwrap();
++        assert!(repo.read_current(&actor, id).unwrap().is_some());
++        (principal, id.to_string())
++    });
++    drop(repo);
++
++    let reopened = AuditStore::open(path).unwrap();
++    let events = reopened.events_for_tenant(&tenant.to_string());
++    assert_eq!(events.len(), 2);
++    for (principal, subject) in subjects {
++        assert!(events
++            .iter()
++            .any(|event| { event.principal_id == principal && event.subject_id == subject }));
++    }
++}
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/tests/relative_path.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/tests/relative_path.rs
+new file mode 100644
+--- /dev/null
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/tests/relative_path.rs
+@@ -0,0 +1,42 @@
++use context_audit::{AuditEvent, AuditStore};
++use std::{env, fs};
++
++#[test]
++fn m5b4_008_bare_relative_path_commits_and_survives_chdir() {
++    // This integration test has its own process because the current directory is global.
++    let root = env::temp_dir().join(format!("ctx-audit-relative-{}", std::process::id()));
++    let elsewhere = root.join("elsewhere");
++    fs::create_dir_all(&elsewhere).unwrap();
++    env::set_current_dir(&root).unwrap();
++    let store = AuditStore::open("audit.json").unwrap();
++
++    for id in ["first", "second"] {
++        store
++            .append(
++                AuditEvent {
++                    event_id: id.into(),
++                    tenant_id: "tenant".into(),
++                    kind: "context.committed".into(),
++                    correlation_id: id.into(),
++                    occurred_at_ms: 1,
++                    principal_id: "alice".into(),
++                    subject_id: id.into(),
++                },
++                id,
++                "digest",
++            )
++            .unwrap();
++        env::set_current_dir(&elsewhere).unwrap();
++    }
++    drop(store);
++
++    assert!(!elsewhere.join("audit.json").exists());
++    assert_eq!(
++        AuditStore::open(root.join("audit.json"))
++            .unwrap()
++            .audit_count(),
++        2
++    );
++    env::set_current_dir(env::temp_dir()).unwrap();
++    fs::remove_dir_all(root).unwrap();
++}

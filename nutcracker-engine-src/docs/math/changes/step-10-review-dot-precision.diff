@@ -1,0 +1,39 @@
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs b/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs
+@@ -86,12 +86,13 @@
+                 continue;
+             }
+             let v = &self.dense_vecs[i * self.dense_dim..(i + 1) * self.dense_dim];
+-            let sim = v
++            // Sum in f64: an f32 running sum can drift past 1e-5 on long embeddings.
++            let dot: f64 = v
+                 .iter()
+                 .zip(&query)
+-                .map(|(a, b)| a * b)
+-                .sum::<f32>()
+-                .clamp(-1.0, 1.0);
++                .map(|(&a, &b)| f64::from(a) * f64::from(b))
++                .sum();
++            let sim = dot.clamp(-1.0, 1.0) as f32;
+             let e = best.entry(*owner).or_insert(f32::MIN);
+             if sim > *e {
+                 *e = sim;
+@@ -133,6 +134,17 @@
+         assert_eq!(scores[0].0, 0);
+         assert!((scores[0].1 - 1.0).abs() <= 1e-5, "{scores:?}");
+         assert!(scores[0].1 <= 1.0, "{scores:?}");
++    }
++
++    #[test]
++    fn long_vectors_keep_cosine_error_within_tolerance() {
++        // A vector matches itself exactly. Summing the dot product in f32 drifted by 2.4e-5 here.
++        let vector = vec![1.0_f32; 3072];
++        let mut index = SearchIndex::default();
++        index.set_vectors(0, std::slice::from_ref(&vector)).unwrap();
++
++        let scores = index.dense_scores(&vector, &Searchable, 1);
++        assert!((scores[0].1 - 1.0).abs() <= 1e-5, "{scores:?}");
+     }
+ 
+     #[test]

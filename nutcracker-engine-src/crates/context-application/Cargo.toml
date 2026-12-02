@@ -1,7 +1,0 @@
-[package]
-name="context-application"
-version="0.1.0"
-edition="2021"
-[dependencies]
-context-domain={path="../context-domain"}
-thiserror="2"

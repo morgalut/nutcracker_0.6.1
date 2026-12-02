@@ -92,8 +92,7 @@ dependencies = [
  "context-auth",
  "context-domain",
  "context-memory",
- "rustc-hash",
- "thiserror",
+ "context-planner",
 ]
 
 [[package]]
@@ -141,10 +140,10 @@ name = "context-manager"
 version = "0.1.0"
 dependencies = [
  "context-application",
- "context-assembly",
  "context-audit",
  "context-domain",
  "context-memory",
+ "context-planner",
  "flate2",
  "rayon",
  "rustc-hash",
@@ -152,6 +151,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tiktoken-rs",
+ "uuid",
 ]
 
 [[package]]
@@ -160,6 +160,15 @@ version = "0.1.0"
 dependencies = [
  "context-application",
  "context-domain",
+]
+
+[[package]]
+name = "context-planner"
+version = "0.1.0"
+dependencies = [
+ "context-domain",
+ "rustc-hash",
+ "thiserror",
 ]
 
 [[package]]

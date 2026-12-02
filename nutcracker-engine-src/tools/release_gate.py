@@ -33,7 +33,7 @@ def source() -> None:
     py = read("pyproject.toml")
     check('license-files = ["LICENSE"]' in py, "pyproject.toml does not include LICENSE in distributions")
     v_py = re.search(r'^version\s*=\s*"([^"]+)"', py, re.M)
-    v_rs = re.search(r'^version\s*=\s*"([^"]+)"', read("crates/context-python/Cargo.toml"), re.M)
+    v_rs = re.search(r'^version\s*=\s*"([^"]+)"', read("crates/interfaces/context-python/Cargo.toml"), re.M)
     check(bool(v_py and v_rs and v_py.group(1) == v_rs.group(1)), f"version mismatch: pyproject={v_py and v_py.group(1)} cargo={v_rs and v_rs.group(1)}")
     check(not (ROOT / "dist").exists() or not any((ROOT / "dist").iterdir()), "stale dist/ directory is not empty (old artifacts could be published)")
     for f in ROOT.glob("**/*.py"):
@@ -64,8 +64,9 @@ def artifacts(d: str) -> None:
     for s in sdists:
         with tarfile.open(s) as t:
             names = t.getnames()
-        for need in ("LICENSE", "Cargo.lock", "pyproject.toml", "crates/context-manager/Cargo.toml", "crates/context-assembly/Cargo.toml",
-                     "crates/context-python/src/lib.rs", "python/nutcracker_ai/__init__.py"):
+        for need in ("LICENSE", "Cargo.lock", "pyproject.toml", "crates/application/context-manager/Cargo.toml",
+                     "crates/application/context-assembly/Cargo.toml",
+                     "crates/interfaces/context-python/src/lib.rs", "python/nutcracker_ai/__init__.py"):
             check(any(n.endswith("/" + need) for n in names), f"{s.name}: {need} missing (a build from the sdist would fail)")
 
 
