@@ -102,7 +102,7 @@ def test_large_output_replaced_with_gist_and_ref(env, tmp_path):
     assert "step 3000" in rep and "step 1 " not in rep[:0]       # tail kept
     assert len(rep) < len(text) / 10                              # real saving
     stored = tmp_path / "claude-code" / f"{SID}.json"
-    assert stored.exists() and (stored.stat().st_mode & 0o777) == 0o600
+    assert stored.exists() and (os.name == "nt" or (stored.stat().st_mode & 0o777) == 0o600)  # no POSIX modes on Windows
 
 
 def test_mcp_restore_grep_search(env):

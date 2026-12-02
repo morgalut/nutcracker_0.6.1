@@ -22,7 +22,7 @@ def run(tmp_path, monkeypatch, reps=1, tasks="failing_test,config_needle", **env
     out = tmp_path / "out"
     assert run_ab.main(["--claude", FAKE, "--reps", str(reps), "--tasks", tasks, "--out", str(out)]) == 0
     rows = report.load(out / "results.jsonl")
-    return out, rows, json.loads((out / "summary.json").read_text())
+    return out, rows, json.loads((out / "summary.json").read_text(encoding="utf-8"))
 
 
 ALL = [(s, n) for s, tasks in suites().items() for n in tasks]
@@ -71,9 +71,9 @@ def test_contaminated_baseline_is_invalid(tmp_path, monkeypatch):
 
 def test_resume_skips_done_runs(tmp_path, monkeypatch):
     out, rows, _ = run(tmp_path, monkeypatch, tasks="failing_test")
-    n_before = len((out / "results.jsonl").read_text().splitlines())
+    n_before = len((out / "results.jsonl").read_text(encoding="utf-8").splitlines())
     assert run_ab.main(["--claude", FAKE, "--reps", "1", "--tasks", "failing_test", "--out", str(out), "--resume"]) == 0
-    assert len((out / "results.jsonl").read_text().splitlines()) == n_before
+    assert len((out / "results.jsonl").read_text(encoding="utf-8").splitlines()) == n_before
 
 
 def test_streamparse_dedupes_streamed_message_usage():
@@ -147,6 +147,6 @@ def test_total_budget_below_session_cap_is_rejected(tmp_path):
 
 
 def test_quick_command_routes_to_haiku():
-    text = (ROOT / "commands" / "quick.md").read_text()
+    text = (ROOT / "commands" / "quick.md").read_text(encoding="utf-8")
     front = text.split("---")[1]
     assert "model: claude-haiku-5-5" in front and "$ARGUMENTS" in text
