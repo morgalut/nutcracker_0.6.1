@@ -14,7 +14,27 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nc_store as store  # noqa: E402
 
-SERVER_INFO = {"name": "nutcracker", "version": "0.6.0"}
+def _plugin_version() -> str:
+    try:
+        manifest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".claude-plugin", "plugin.json")
+        with open(manifest, encoding="utf-8") as f:
+            return str(json.load(f)["version"])
+    except Exception:
+        return "unknown"
+
+
+SERVER_INFO = {"name": "nutcracker", "version": _plugin_version()}
+# Sent once at initialize; Claude Code adds it to the system prompt, so Claude knows what the plugin does
+# even when the user asks about it before any output was shortened.
+INSTRUCTIONS = (
+    "Nutcracker is a Claude Code plugin that saves context: large output from Bash, Grep, Glob, WebFetch, WebSearch "
+    "and MCP tools is stored locally (NUTCRACKER_HOME, default ~/.nutcracker) and replaced by a short GIST that starts "
+    "with '[nutcracker]' and names a ref like nc:3f9a2c1b:42. The gist is not the full output: when you need lines that "
+    "are not shown, use grep_context(ref, pattern) or restore_context(ref, start_line, end_line); use search_context "
+    "to find earlier stored output. Nothing is lost and nothing leaves the machine. Read/Edit/Write output is never "
+    "shortened. User commands: /nutcracker:setup (one-time engine install), /nutcracker:doctor (diagnose), "
+    "/nutcracker:quick (run a routine request on Haiku). Set NUTCRACKER_DISABLE=1 to turn it off."
+)
 DEFAULT_PROTOCOL = "2025-06-18"
 DEFAULT_MAX_CHARS = 20_000
 
@@ -169,7 +189,8 @@ def handle(msg: dict):
         return None  # notification (e.g. notifications/initialized)
     if method == "initialize":
         version = (msg.get("params") or {}).get("protocolVersion") or DEFAULT_PROTOCOL
-        result = {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": SERVER_INFO}
+        result = {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": SERVER_INFO,
+                  "instructions": INSTRUCTIONS}
     elif method == "ping":
         result = {}
     elif method == "tools/list":

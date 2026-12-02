@@ -41,6 +41,8 @@ hooks/hooks.json             PreToolUse (Bash wrapper), PostToolUse (other tools
 .mcp.json                    stdio MCP server: grep_context / restore_context / search_context
 commands/quick.md            /nutcracker:quick — run a routine request on Haiku
 commands/setup.md            /nutcracker:setup — one-time engine install
+commands/doctor.md           /nutcracker:doctor — read-only health check (setup.py --check)
+skills/guide/SKILL.md        what Claude reads when a user asks about the plugin
 scripts/run.sh               picks the Python with the engine (NUTCRACKER_PYTHON, setup venv, python3)
 scripts/setup.py             installs the engine into ~/.nutcracker/venv
 scripts/nc_hook.py           the hooks: wrap Bash, gist large output, deltas for reruns, stats
@@ -67,6 +69,14 @@ In Claude Code (terminal, desktop app or IDE):
 it from then on; no environment variables needed. Until it is done, each session starts with a notice (shown to you,
 not to the model) and the plugin stays out of the way. Restart Claude Code after setup so the MCP tools load.
 Updates: `claude plugin marketplace update nutcracker`.
+
+Check it works: `/nutcracker:doctor` (changes nothing; its last line says OK or names the fix). Claude also knows the
+plugin: ask it "what does nutcracker do?" or "why is this output shortened?" and it answers from the plugin's own
+guide (`skills/guide`) and the MCP server's instructions.
+
+The plugin is copied into Claude Code's plugin cache, so client machines need no checkout of this repository.
+While the GitHub repository is private, `/plugin marketplace add` only works for people with read access
+(GitHub login or `GITHUB_TOKEN` in the environment); make it public to let anyone install.
 
 Needs Python 3.10+. Setup installs `nutcracker-ai` from PyPI, or the wheel bundled in `engine_patch/` (Linux x86_64).
 Other platforms before the engine is on PyPI: build it from `nutcracker-engine-src` (`pip install maturin &&

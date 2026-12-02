@@ -4,6 +4,13 @@
 
 * Output capture, gists, command deltas, and retrieval share the engine's output runtime.
 * When the installed engine lacks that runtime, the plugin skips output capture and setup checks for an updated engine.
+* **New:** Claude knows the plugin. The MCP server sends `instructions` at initialize (what gists and `nc:` refs
+  mean, which tools restore them, the commands), and `skills/guide` answers "what is Nutcracker / why is my output
+  shortened / how do I set it up" with install, troubleshooting and settings.
+* **New:** `/nutcracker:doctor` (`setup.py --check`): read-only report of plugin version, the Python the hooks use,
+  and whether the engine imports; names the fix. Setup failures on macOS/Windows/ARM now say why (bundled wheel is
+  Linux x86_64 only) and how to build the engine.
+* MCP `serverInfo.version` comes from `plugin.json` (was a stale `0.6.0`).
 
 ## 0.7.0 — install for any Claude Code user
 * **New:** marketplace install (`/plugin marketplace add morgalut/nutcracker_0.6.1`, `/plugin install nutcracker@nutcracker`).

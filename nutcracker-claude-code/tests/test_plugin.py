@@ -334,3 +334,62 @@ def test_setup_installs_engine_into_its_own_venv(tmp_path):
         pytest.skip("engine dependencies need network")
     assert "Nutcracker setup OK" in p.stdout, p.stdout + p.stderr
     assert (tmp_path / "venv" / "bin" / "python").exists()
+
+
+# --- Claude knows the plugin; clients can diagnose it -------------------------------------------------------------
+
+INIT = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}}
+
+
+def test_mcp_initialize_describes_plugin_and_reports_plugin_version(env):
+    (reply,) = mcp_session(env, [INIT])
+    result = reply["result"]
+    manifest = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
+    assert result["serverInfo"]["version"] == manifest["version"]
+    text = result["instructions"]
+    for needle in ("[nutcracker]", "nc:", "grep_context", "restore_context", "/nutcracker:setup", "/nutcracker:doctor"):
+        assert needle in text
+
+
+def _frontmatter(path):
+    text = path.read_text()
+    assert text.startswith("---\n"), path
+    head = text.split("---\n", 2)[1]
+    return dict(line.split(": ", 1) for line in head.strip().splitlines()), text
+
+
+def test_guide_skill_and_commands_are_well_formed():
+    meta, text = _frontmatter(ROOT / "skills" / "guide" / "SKILL.md")
+    assert meta["name"] == "guide" and "Nutcracker" in meta["description"]
+    commands = {p.stem for p in (ROOT / "commands").glob("*.md")}
+    assert {"setup", "doctor", "quick"} <= commands
+    for cmd in __import__("re").findall(r"/nutcracker:([a-z-]+)", text):
+        assert cmd in commands, f"skill mentions /nutcracker:{cmd}, which does not exist"
+    for p in (ROOT / "commands").glob("*.md"):
+        assert "description" in _frontmatter(p)[0], p
+
+
+def _doctor(env):
+    p = subprocess.run([sys.executable, str(ROOT / "scripts" / "setup.py"), "--check"],
+                       capture_output=True, text=True, env=env, timeout=60)
+    return p.returncode, p.stdout.strip().splitlines()[-1], p.stdout
+
+
+def test_doctor_ok_when_engine_importable(env):
+    rc, last, out = _doctor(dict(env, NUTCRACKER_PYTHON=sys.executable))
+    assert rc == 0 and last.startswith("Nutcracker doctor: OK"), out
+    assert "nutcracker-ai" in out or "source checkout" in out
+
+
+def test_doctor_names_fix_when_engine_missing(env, tmp_path):
+    e = dict(_broken_engine_env(env, tmp_path), NUTCRACKER_PYTHON=sys.executable)
+    e.pop("NUTCRACKER_DISABLE", None)
+    # -I in the engine check ignores PYTHONPATH, so point the launcher at a Python that has no engine at all.
+    bare = tmp_path / "bare"
+    import venv as _venv
+
+    _venv.EnvBuilder(with_pip=False).create(bare)
+    e["NUTCRACKER_PYTHON"] = str(bare / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+    rc, last, out = _doctor(e)
+    assert rc == 1 and "PROBLEM" in last and "/nutcracker:setup" in last, out

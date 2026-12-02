@@ -7,3 +7,7 @@ nutcracker-claude-code/ab_runs/
 
 # build outputs: published via GitHub Releases / PyPI
 *.zip
+
+# local tooling
+.venv/
+.claude/worktrees/
