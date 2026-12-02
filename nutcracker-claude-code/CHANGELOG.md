@@ -11,6 +11,15 @@
   and whether the engine imports; names the fix. Setup failures on macOS/Windows/ARM now say why (bundled wheel is
   Linux x86_64 only) and how to build the engine.
 * MCP `serverInfo.version` comes from `plugin.json` (was a stale `0.6.0`).
+* **New:** `/nutcracker:savings` writes `~/.nutcracker/savings-report.html`. It shows tokens kept out of Claude's context,
+  dollars saved at Opus/Sonnet/Haiku input prices (counted once, so a lower bound), savings by day and by tool, and a
+  quality section: how often Claude reopened a shortened output, plus the A/B result (same task success in 21/21 runs).
+  Data comes from `savings.jsonl`, a sizes-only ledger that is not pruned with stored outputs.
+* **Windows/macOS/Linux:** the MCP server no longer needs `sh`. It starts as `${NUTCRACKER_PYTHON:-python3}` and hands over to
+  the setup venv itself. On Windows, setup sets `NUTCRACKER_PYTHON`. Hook and MCP stdio are UTF-8 (Windows defaults to the
+  ANSI code page, which made non-ASCII output fail open silently). The Bash wrapper uses `C:/...` paths for Git Bash.
+  `run.sh` skips Microsoft Store `python3` stubs. Setup/doctor/savings commands run once with the first working Python.
+  CI tests the plugin on Linux, macOS and Windows.
 
 ## 0.7.0 — install for any Claude Code user
 * **New:** marketplace install (`/plugin marketplace add morgalut/nutcracker_0.6.1`, `/plugin install nutcracker@nutcracker`).

@@ -12,7 +12,42 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import nc_ledger as ledger  # noqa: E402
 import nc_store as store  # noqa: E402
+
+
+def engine_python() -> str | None:
+    """The interpreter that has the engine, in scripts/run.sh's order: NUTCRACKER_PYTHON, then the setup venv."""
+    home = os.environ.get("NUTCRACKER_HOME") or os.path.join(os.path.expanduser("~"), ".nutcracker")
+    for cand in (os.environ.get("NUTCRACKER_PYTHON"), os.path.join(home, "venv", "bin", "python"),
+                 os.path.join(home, "venv", "Scripts", "python.exe")):
+        if cand and os.path.isfile(cand):
+            return cand
+    return None
+
+
+def relaunch_with_engine() -> None:
+    """.mcp.json starts this with a plain python3/python (no `sh`, so it also works on Windows without Git Bash on
+    PATH). If that interpreter lacks the engine, hand over to the one that has it; stdin/stdout are inherited."""
+    import importlib.util
+    import subprocess
+
+    if os.environ.get("NUTCRACKER_RELAUNCHED"):
+        return
+    try:  # the runtime this plugin needs; an older nutcracker_ai on the system Python does not count
+        if importlib.util.find_spec("nutcracker_ai.outputs") is not None:
+            return
+    except (ImportError, ValueError):
+        pass
+    target = engine_python()
+    if not target or os.path.realpath(target) == os.path.realpath(sys.executable):
+        return
+    env = dict(os.environ, NUTCRACKER_RELAUNCHED="1")
+    try:
+        # -I: a stray PYTHONPATH (e.g. pointing at an old engine) must not shadow the venv's engine
+        sys.exit(subprocess.call([target, "-I", os.path.abspath(__file__), *sys.argv[1:]], env=env))
+    except OSError:
+        return  # broken venv: serve anyway; tool calls report the missing engine
 
 def _plugin_version() -> str:
     try:
@@ -33,7 +68,7 @@ INSTRUCTIONS = (
     "are not shown, use grep_context(ref, pattern) or restore_context(ref, start_line, end_line); use search_context "
     "to find earlier stored output. Nothing is lost and nothing leaves the machine. Read/Edit/Write output is never "
     "shortened. User commands: /nutcracker:setup (one-time engine install), /nutcracker:doctor (diagnose), "
-    "/nutcracker:quick (run a routine request on Haiku). Set NUTCRACKER_DISABLE=1 to turn it off."
+    "/nutcracker:savings (how much context and money it saved), /nutcracker:quick (run a routine request on Haiku). Set NUTCRACKER_DISABLE=1 to turn it off."
 )
 DEFAULT_PROTOCOL = "2025-06-18"
 DEFAULT_MAX_CHARS = 20_000
@@ -173,6 +208,7 @@ def log_call(name: str, args: dict, out_chars: int, is_error: bool) -> None:
         if path is None:
             return
         row = {"tool": name, "ref": ref, "out_chars": out_chars, "error": is_error}
+        ledger.record({"event": "restore", "session": path.stem[:8], **row})
         fd = os.open(path.with_suffix(".mcp.jsonl"), os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
@@ -215,6 +251,12 @@ def handle(msg: dict):
 
 
 def main() -> None:
+    relaunch_with_engine()
+    for stream in (sys.stdin, sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # Windows defaults to the ANSI code page
+        except (AttributeError, ValueError):
+            pass
     for line in sys.stdin:
         line = line.strip()
         if not line:

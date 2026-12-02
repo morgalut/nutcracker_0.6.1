@@ -1,6 +1,6 @@
 ---
 name: guide
-description: What the Nutcracker plugin is and how to use, set up, configure or troubleshoot it. Use when the user asks about Nutcracker, "/nutcracker:..." commands, "[nutcracker]" gists or nc:... refs, why tool output looks shortened, how to install or update the plugin, or why it is not saving context.
+description: What the Nutcracker plugin is, how much it saves, and how to use, set up, configure or troubleshoot it. Use when the user asks about Nutcracker, "/nutcracker:..." commands, "[nutcracker]" gists or nc:... refs, why tool output looks shortened, how to install or update the plugin, how much money or context it saved, or why it is not saving context.
 ---
 # Nutcracker plugin
 
@@ -29,6 +29,7 @@ Re-running a cheap command piped through `grep`/`tail` also works.
 |---|---|
 | `/nutcracker:setup` | One-time: installs the engine (`nutcracker-ai`) into `~/.nutcracker/venv`. Restart Claude Code afterwards. |
 | `/nutcracker:doctor` | Changes nothing; reports plugin version, which Python the hooks use, and whether the engine imports. |
+| `/nutcracker:savings [--model sonnet\|opus\|haiku]` | How much context and money Nutcracker saved, plus a quality check (how often Claude needed the full output). Writes `~/.nutcracker/savings-report.html`. |
 | `/nutcracker:quick <request>` | Runs a routine request (fix a failing test, find an error in logs) on Haiku, which is cheaper. |
 
 ## Install and update
@@ -54,8 +55,10 @@ Start with `/nutcracker:doctor`; its last line says OK or names the problem.
   `~/.nutcracker/venv/bin/python -m pip install target/wheels/nutcracker_ai-*.whl`
   (on Windows `%USERPROFILE%\.nutcracker\venv\Scripts\python.exe`).
 - **Hooks use the wrong Python**: set `NUTCRACKER_PYTHON` to an interpreter that has the engine.
-- **The `nutcracker` MCP tools are missing**: run `/mcp` and check the `nutcracker` server; it starts with `sh`, so on
-  Windows Git for Windows' `sh` must be on PATH.
+- **The `nutcracker` MCP tools are missing**: run `/mcp` and check the `nutcracker` server. It starts as
+  `${NUTCRACKER_PYTHON:-python3}`. On Windows, `/nutcracker:setup` sets `NUTCRACKER_PYTHON` for you: restart Claude Code
+  from a new terminal afterwards.
+- **Windows**: install Git for Windows (Claude Code's Bash tool and this plugin's hooks run in Git Bash).
 
 ## Settings (environment variables)
 

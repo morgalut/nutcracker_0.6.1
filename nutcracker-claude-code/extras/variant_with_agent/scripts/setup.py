@@ -114,9 +114,24 @@ def main() -> int:
         print("Nutcracker setup FAILED: installed, but the engine does not import or is too old for this plugin:\n"
               + check.stderr.strip()[-800:])
         return 1
+    if os.name == "nt":
+        remember_python_on_windows(py)
     print(f"Nutcracker setup OK: engine installed in {vdir}. "
           "Restart Claude Code (or run /mcp to reconnect) so the nutcracker tools load.")
     return 0
+
+
+def remember_python_on_windows(py: Path) -> None:
+    """Windows has no reliable `python3` on PATH (often only the Microsoft Store stub), and the MCP server is started
+    as ${NUTCRACKER_PYTHON:-python3}. Save the venv's interpreter as a user environment variable."""
+    if os.environ.get("NUTCRACKER_PYTHON") == str(py):
+        return
+    r = subprocess.run(["setx", "NUTCRACKER_PYTHON", str(py)], capture_output=True, text=True)
+    if r.returncode == 0:
+        print(f"set user environment variable NUTCRACKER_PYTHON={py} (new terminals see it; restart Claude Code "
+              "from a new terminal)")
+    else:
+        print(f"could not set NUTCRACKER_PYTHON automatically; set it yourself to {py}")
 
 
 if __name__ == "__main__":

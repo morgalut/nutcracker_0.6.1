@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "nutcracker": {
-      "command": "sh",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/run.sh", "nc_mcp.py"]
+      "command": "${NUTCRACKER_PYTHON:-python3}",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nc_mcp.py"]
     }
   }
 }

@@ -15,6 +15,11 @@ elif [ -x "$venv/bin/python" ]; then
 elif [ -x "$venv/Scripts/python.exe" ]; then
   py="$venv/Scripts/python.exe"
 else
-  py=$(command -v python3 || command -v python)
+  # Before setup: first interpreter that really runs (Windows ships python3/python stubs that only open the Store).
+  py=
+  for cand in python3 python py; do
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "" >/dev/null 2>&1; then py=$cand; break; fi
+  done
+  [ -n "$py" ] || exit 0   # no Python at all: do nothing rather than fail every tool call
 fi
 exec "$py" "$script" "$@"
