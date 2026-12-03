@@ -59,6 +59,10 @@ class AuditUnavailableError(NutCrackerError):
     """The audit file could not be written, so the change was refused."""
 
 
+class AuditUncertainError(AuditUnavailableError):
+    """The audit file may contain the attempted change and needs reconciliation."""
+
+
 class StorageError(NutCrackerError):
     """Internal storage failure or a limit was reached."""
 
@@ -96,6 +100,7 @@ _BY_CODE = {
     "BUDGET_EXCEEDED": BudgetExceededError,
     "INTEGRITY": IntegrityError,
     "AUDIT_UNAVAILABLE": AuditUnavailableError,
+    "AUDIT_UNCERTAIN": AuditUncertainError,
     "STORAGE": StorageError,
     "BAD_SESSION": BadSessionError,
     "UNSUPPORTED_CONVERSATION": UnsupportedConversationError,

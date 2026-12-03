@@ -30,8 +30,7 @@ jobs:
       - name: package
         run: |
           VERSION="${GITHUB_REF_NAME#plugin-v}"
-          find nutcracker-claude-code \( -name __pycache__ -o -name .pytest_cache \) -prune -exec rm -rf {} +
-          zip -qr "nutcracker-claude-code-$VERSION.zip" nutcracker-claude-code
+          bash tools/package_plugin.sh "nutcracker-claude-code-$VERSION.zip"
           # release notes = this version's CHANGELOG section
           awk -v v="## $VERSION" 'index($0,v)==1{on=1;next} /^## /{if(on)exit} on' nutcracker-claude-code/CHANGELOG.md > notes.md
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"

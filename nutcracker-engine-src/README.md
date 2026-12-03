@@ -208,10 +208,35 @@ Relevance ranking is lexical (BM25 + shared identifiers; synonyms need the optio
 
 ## For contributors
 
-Rust workspace (`crates/`), thin PyO3 binding (`crates/context-python`), pure-Python package (`python/nutcracker_ai`).
+Rust workspace (`crates/`), thin PyO3 binding (`crates/interfaces/context-python`), pure-Python package (`python/nutcracker_ai`).
+Layers, dependency rules and where to make a change: [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md).
 
 ```bash
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 pip install maturin pytest && maturin develop --release && pytest     # pytest needs the compiled extension; see CONTRIBUTING.md
 python evals/adversarial.py --out /tmp/adversarial.json                # must exit 0
 ```
+
+### Capture and restore tool output
+
+```python
+from nutcracker_ai import NutcrackerRuntime
+
+runtime = NutcrackerRuntime("my-project", "python", "session-1")
+result = runtime.capture("build", build_output)
+full_output = runtime.restore(result.ref)
+```
+
+Use stable scope identifiers for the lifetime of a session. References resolve only
+within the workspace, integration, and session that created them.
+
+For a client that supports local MCP servers, install `nutcracker-ai[mcp]` and
+configure its stdio server to run:
+
+```sh
+nutcracker mcp --workspace my-project --integration my-client --session session-1
+```
+
+The server offers explicit capture, search, grep, and bounded restoration. Use
+`store_context` with text already returned by the client. It returns a reference
+and a gist when the output can be shortened.

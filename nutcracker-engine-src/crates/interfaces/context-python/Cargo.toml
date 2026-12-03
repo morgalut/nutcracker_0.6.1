@@ -1,0 +1,18 @@
+[package]
+name = "context-python"
+version = "0.4.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+description = "PyO3 bindings: the compiled core of the nutcracker_ai Python package."
+
+[lib]
+name = "_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+context-manager = { path = "../../application/context-manager" }
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }

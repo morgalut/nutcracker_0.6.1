@@ -1,0 +1,98 @@
+diff --git a/nutcracker-engine-src/crates/interfaces/context-python/src/lib.rs b/nutcracker-engine-src/crates/interfaces/context-python/src/lib.rs
+--- a/nutcracker-engine-src/crates/interfaces/context-python/src/lib.rs
++++ b/nutcracker-engine-src/crates/interfaces/context-python/src/lib.rs
+@@ -11,7 +11,7 @@
+ use pyo3::exceptions::PyException;
+ use pyo3::prelude::*;
+ use serde::Deserialize;
+-use std::sync::{Arc, Mutex};
++use std::sync::Mutex;
+ 
+ create_exception!(_core, CoreError, PyException);
+ 
+@@ -107,7 +107,7 @@
+ #[pyclass(frozen, module = "nutcracker_ai._core")]
+ struct Core {
+     inner: Mutex<ContextManager>,
+-    last_view: Mutex<Option<Arc<View>>>,
++    last_view: Mutex<Option<View>>,
+ }
+ 
+ impl Core {
+@@ -445,17 +445,17 @@
+                 serde_json::from_str(j).map_err(|e| core_err("INVALID_ENTRY", e.to_string()))?,
+             ),
+         };
+-        let (view, text) = py.detach(|| -> PyResult<(Arc<View>, String)> {
++        py.detach(|| {
+             let mut g = self.lock()?;
+-            let v = Arc::new(g.build_with(focus.as_ref()).map_err(err)?);
+-            let text = json(&WireView::new(&v))?;
+-            Ok((v, text))
+-        })?;
+-        *self
+-            .last_view
+-            .lock()
+-            .map_err(|_| core_err("STORAGE", "view lock poisoned".into()))? = Some(view);
+-        Ok(text)
++            let view = g.build_with(focus.as_ref()).map_err(err)?;
++            let text = json(&WireView::new(&view))?;
++            // Publish under the engine lock so explain and cache-prefix tracking agree on build order.
++            *self
++                .last_view
++                .lock()
++                .map_err(|_| core_err("STORAGE", "view lock poisoned".into()))? = Some(view);
++            Ok(text)
++        })
+     }
+ 
+     /// Text report of the most recent `build()` (capped to 200 rows per section).
+diff --git a/nutcracker-engine-src/python/tests/test_engine.py b/nutcracker-engine-src/python/tests/test_engine.py
+--- a/nutcracker-engine-src/python/tests/test_engine.py
++++ b/nutcracker-engine-src/python/tests/test_engine.py
+@@ -1,5 +1,7 @@
+ import json
+ import os
++from concurrent.futures import ThreadPoolExecutor
++from threading import Barrier
+ 
+ import pytest
+ 
+@@ -24,6 +26,37 @@
+     assert v.non_system_messages == [{"role": "user", "content": "Hi"}]
+     assert len(ctx) == 2
+     assert "Context view" in str(v)
++
++
++def test_concurrent_core_builds_publish_in_cache_prefix_order():
++    ctx = engine(100, keep_recent=0)
++    # Call the native binding directly to exercise publication without the SDK build lock.
++    core = ctx._core
++    count = 16
++    focuses = {}
++    for timestamp in range(1, count + 1):
++        entry = ctx.user(f"message {timestamp}", tokens=10, timestamp=timestamp)
++        focuses[entry] = json.dumps({"time_range": [timestamp, timestamp], "time_strict": True})
++
++    start = Barrier(count, timeout=10)
++
++    def build(focus):
++        start.wait()
++        return json.loads(core.build(focus))
++
++    with ThreadPoolExecutor(max_workers=count) as pool:
++        for _ in range(40):
++            views = list(pool.map(build, focuses.values()))
++            assert [[item["id"] for item in view["items"]] for view in views] == [
++                [entry] for entry in focuses
++            ]
++
++            # The next build must reuse exactly the view the engine just published.
++            included = core.explain().split("In the view:\n", 1)[1].splitlines()[0]
++            published = int(included.split()[0][1:])
++            probe = json.loads(core.build(focuses[published]))
++            assert probe["report"]["reused_prefix_items"] == 1
++            assert probe["report"]["reused_prefix_tokens"] == 10
+ 
+ 
+ def test_token_counter_gives_exact_counts():

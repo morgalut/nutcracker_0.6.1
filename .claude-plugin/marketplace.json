@@ -9,7 +9,7 @@
       "name": "nutcracker",
       "source": "./nutcracker-claude-code",
       "description": "Large tool output is stored by the Nutcracker engine and replaced with a gist; Claude can grep or restore the full text on demand. Run /nutcracker:setup once after installing.",
-      "version": "0.7.0",
+      "version": "0.8.0",
       "license": "MIT",
       "keywords": ["context", "tokens", "cost", "logs"]
     }

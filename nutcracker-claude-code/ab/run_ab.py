@@ -38,15 +38,20 @@ STRIP_ENV = ("CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID"
 _lock = threading.Lock()
 
 
+def launcher(binary: str) -> list[str]:
+    """A .py stand-in for the CLI (tests) runs through this Python: Windows cannot execute a script by its shebang."""
+    return [sys.executable, binary] if binary.endswith(".py") else [binary]
+
+
 def claude_version(binary: str) -> str:
     try:
-        return subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
+        return subprocess.run([*launcher(binary), "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
     except Exception as e:
         return f"unknown ({e})"
 
 
 def build_cmd(a, arm: str, prompt: str) -> list[str]:
-    cmd = [a.claude, "-p", prompt, "--output-format", "stream-json", "--verbose", "--max-turns", str(a.max_turns),
+    cmd = [*launcher(a.claude), "-p", prompt, "--output-format", "stream-json", "--verbose", "--max-turns", str(a.max_turns),
            "--permission-mode", a.permission_mode, "--allowedTools", ",".join(ALLOWED_TOOLS)]
     if a.model:
         cmd += ["--model", a.model]
@@ -98,16 +103,16 @@ def run_one(a, task_name: str, rep: int, arm: str, out_dir: Path) -> dict | None
     stream_path = out_dir / "streams" / f"{run_id}.jsonl"
     t0 = time.time()
     timed_out, rc, stderr = False, None, ""
-    with open(stream_path, "w") as fout:
+    with open(stream_path, "w", encoding="utf-8") as fout:
         try:
-            p = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=fout, stderr=subprocess.PIPE, text=True, timeout=a.timeout)
+            p = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=fout, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=a.timeout)
             rc, stderr = p.returncode, p.stderr[-2000:]
         except subprocess.TimeoutExpired as e:
             timed_out, stderr = True, (e.stderr or b"")[-2000:].decode(errors="replace") if isinstance(e.stderr, bytes) else str(e.stderr or "")
         except OSError as e:  # binary missing / not executable: record, don't crash the whole run
             stderr = f"could not start {a.claude}: {e}"
     wall = time.time() - t0
-    m = streamparse.parse(stream_path.read_text().splitlines())
+    m = streamparse.parse(stream_path.read_text(encoding="utf-8").splitlines())
     tot = streamparse.totals(m)
     sig = streamparse.plugin_signals(m)
     try:
@@ -115,8 +120,8 @@ def run_one(a, task_name: str, rep: int, arm: str, out_dir: Path) -> dict | None
     except Exception as e:
         ok, detail = False, f"checker error: {e}"
 
-    hook_rows = [json.loads(l) for f in nc_home.glob("claude-code/*.stats.jsonl") for l in f.read_text().splitlines() if l.strip()]
-    mcp_rows = [json.loads(l) for f in nc_home.glob("claude-code/*.mcp.jsonl") for l in f.read_text().splitlines() if l.strip()]
+    hook_rows = [json.loads(l) for f in nc_home.glob("claude-code/*.stats.jsonl") for l in f.read_text(encoding="utf-8").splitlines() if l.strip()]
+    mcp_rows = [json.loads(l) for f in nc_home.glob("claude-code/*.mcp.jsonl") for l in f.read_text(encoding="utf-8").splitlines() if l.strip()]
 
     invalid = None
     if m["result"] is None:
@@ -142,7 +147,7 @@ def run_one(a, task_name: str, rep: int, arm: str, out_dir: Path) -> dict | None
         _spent["usd"] += (tot["cost_usd"] or 0) - a.max_budget_usd
         _spent["inflight"] -= 1
         _budget_cv.notify_all()
-        with open(out_dir / "results.jsonl", "a") as f:
+        with open(out_dir / "results.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
         status = "ok " if ok else "FAIL"
         cost = f"${tot['cost_usd']:.4f}" if tot["cost_usd"] is not None else "$?"
@@ -218,14 +223,14 @@ def main(argv=None) -> int:
         done = {(r["task"], r["rep"], r["arm"]) for r in report.load(out / "results.jsonl") if r.get("valid")}
     todo = [p for p in plan if p not in done]
     meta = {"model": a.model, "suite": a.suite, "reps": a.reps, "first_rep": a.first_rep, "tasks": tasks, "claude_version": claude_version(a.claude),
-            "plugin_version": json.loads((a.plugin_dir / ".claude-plugin" / "plugin.json").read_text()).get("version"),
+            "plugin_version": json.loads((a.plugin_dir / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")).get("version"),
             "arms": {k: str(v) for k, v in plugin_arms(a).items()},
             "max_turns": a.max_turns, "permission_mode": a.permission_mode, "isolate": a.isolate,
             "started": datetime.now().isoformat(timespec="seconds"), "verdict_rule": report.__doc__.strip()}
     if done and (out / "results.jsonl").exists():  # resumed runs count against the total budget too
         _spent["usd"] = sum(r.get("cost_usd") or 0 for r in report.load(out / "results.jsonl"))
     meta["total_budget_usd"] = a.total_budget_usd
-    (out / "meta.json").write_text(json.dumps(meta, indent=2))
+    (out / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     print(f"Claude Code {meta['claude_version']}; {len(todo)} to run ({len(done)} already done)")
 
     if a.jobs > 1:

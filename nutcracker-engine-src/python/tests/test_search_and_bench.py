@@ -231,6 +231,38 @@ def test_embedder_finds_synonyms_lazily_in_chunks_and_survives_failure():
     assert hits and hits[0].id == 1
 
 
+def test_sync_embeddings_warning_points_to_the_caller():
+    def broken(texts):
+        raise RuntimeError("quota exceeded")
+
+    ctx = NutCracker(100_000, tokenizer=None, embedder=broken)
+    ctx.user("stored entry")
+    with pytest.warns(RuntimeWarning, match="embedder failed") as caught:
+        call_line = sys._getframe().f_lineno + 1
+        assert ctx.sync_embeddings() == 0
+    assert len(caught) == 1
+    assert (caught[0].filename, caught[0].lineno) == (__file__, call_line)
+
+
+def test_query_embedding_warning_points_to_the_caller():
+    query = "invoicing port"
+
+    def embed(texts):
+        if texts == [query]:
+            raise RuntimeError("quota exceeded")
+        return [[1.0, 0.0] for _ in texts]
+
+    ctx = NutCracker(100_000, tokenizer=None, embedder=embed)
+    entry = ctx.user("port 8431 is the invoicing port")
+    assert ctx.sync_embeddings() == 1
+    with pytest.warns(RuntimeWarning, match="embedder failed") as caught:
+        call_line = sys._getframe().f_lineno + 1
+        hits = ctx.search(query)
+    assert len(caught) == 1
+    assert (caught[0].filename, caught[0].lineno) == (__file__, call_line)
+    assert hits[0].id == entry
+
+
 def test_embedder_reembeds_after_a_correction_and_skips_quarantined_text():
     from evals.nutbench.fake_embedder import embedder as fake
 

@@ -1,0 +1,290 @@
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/model/policy.rs b/nutcracker-engine-src/crates/application/context-manager/src/model/policy.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/model/policy.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/model/policy.rs
+@@ -1,6 +1,14 @@
+ use crate::error::Error;
+ use serde::{Deserialize, Serialize};
+ 
++// Each rendered entry adds fewer than 2^20 tokens for wrappers, headers or a
++// cleared placeholder (summary ranges, names and hints are capped). Even at
++// MAX_ENTRIES = 100,000, the sum of 2^32 + 2^20 + 2^20 per entry fits in u64.
++/// Maximum accepted token count for an entry, including a correction or summary.
++pub const MAX_ENTRY_TOKENS: u64 = 1 << 32;
++/// Maximum per-message framing cost allowed in a policy.
++pub const MAX_MESSAGE_OVERHEAD_TOKENS: u64 = 1 << 20;
++
+ /// Everything about how the view is built lives here, so behavior is never hidden.
+ #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(default)]
+@@ -100,6 +108,11 @@
+                 "reserved_output_tokens must be smaller than max_input_tokens",
+             ));
+         }
++        if self.per_message_overhead_tokens > MAX_MESSAGE_OVERHEAD_TOKENS {
++            return Err(Error::InvalidPolicy(
++                "per_message_overhead_tokens exceeds MAX_MESSAGE_OVERHEAD_TOKENS",
++            ));
++        }
+         let l = self.wrap_label.as_bytes();
+         if l.is_empty()
+             || l.len() > 32
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/model/mod.rs b/nutcracker-engine-src/crates/application/context-manager/src/model/mod.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/model/mod.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/model/mod.rs
+@@ -9,5 +9,5 @@
+ pub use entry::{EntryInfo, NewEntry};
+ pub use focus::Focus;
+ pub use op::Op;
+-pub use policy::{ClearToolResults, Policy};
++pub use policy::{ClearToolResults, Policy, MAX_ENTRY_TOKENS, MAX_MESSAGE_OVERHEAD_TOKENS};
+ pub use vocabulary::{Kind, Role, Trust};
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/lib.rs b/nutcracker-engine-src/crates/application/context-manager/src/lib.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/lib.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/lib.rs
+@@ -23,7 +23,10 @@
+     BatchError, ContextManager, SearchHit, TokenizerSpec, VersionInfo, MAX_ENTRIES, SESSION_FORMAT,
+ };
+ pub use error::Error;
+-pub use model::{ClearToolResults, EntryInfo, Focus, Kind, NewEntry, Op, Policy, Role, Trust};
++pub use model::{
++    ClearToolResults, EntryInfo, Focus, Kind, NewEntry, Op, Policy, Role, Trust, MAX_ENTRY_TOKENS,
++    MAX_MESSAGE_OVERHEAD_TOKENS,
++};
+ pub use tokenizer::{count_tokens, ENCODINGS};
+ pub use tokens::estimate_tokens;
+ pub use view::{
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/engine/apply/entries.rs b/nutcracker-engine-src/crates/application/context-manager/src/engine/apply/entries.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/engine/apply/entries.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/engine/apply/entries.rs
+@@ -1,7 +1,7 @@
+ use super::{GIST_MAX, OUTCOME_MAX};
+ use crate::engine::{store::op_digest, ContextManager, Slot, MAX_ENTRIES};
+ use crate::error::Error;
+-use crate::model::{Kind, Role, Trust};
++use crate::model::{Kind, Role, Trust, MAX_ENTRY_TOKENS};
+ use std::collections::HashSet;
+ 
+ pub(super) struct AddEntry<'a> {
+@@ -22,6 +22,13 @@
+ }
+ 
+ impl ContextManager {
++    fn check_entry_tokens(tokens: u64) -> Result<(), Error> {
++        if tokens > MAX_ENTRY_TOKENS {
++            return Err(Error::InvalidEntry("tokens exceeds MAX_ENTRY_TOKENS"));
++        }
++        Ok(())
++    }
++
+     pub(super) fn apply_add(&mut self, entry: AddEntry<'_>) -> Result<u64, Error> {
+         let AddEntry {
+             role,
+@@ -40,6 +47,7 @@
+             keys,
+         } = entry;
+         Self::check_content(content)?;
++        Self::check_entry_tokens(tokens)?;
+         Self::check_keys(0, keys)?;
+         if let Some(vk) = version_key {
+             if vk.is_empty() || vk.len() > 256 || vk.chars().any(char::is_control) {
+@@ -164,6 +172,7 @@
+         exact: bool,
+     ) -> Result<u64, Error> {
+         Self::check_content(content)?;
++        Self::check_entry_tokens(tokens)?;
+         let idx = self.slot_index(id)?;
+         let (new_version, digest) =
+             self.store
+@@ -190,6 +199,7 @@
+         importance: i32,
+     ) -> Result<u64, Error> {
+         Self::check_content(content)?;
++        Self::check_entry_tokens(tokens)?;
+         if self.slots.len() >= MAX_ENTRIES {
+             return Err(Error::Storage("session entry limit (100000) reached"));
+         }
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/engine/build/report.rs b/nutcracker-engine-src/crates/application/context-manager/src/engine/build/report.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/engine/build/report.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/engine/build/report.rs
+@@ -94,10 +94,12 @@
+                     .to_string(),
+             );
+         }
+-        if available > 0 && in_view * 100 / available >= 90 {
++        let budget_percent = (u128::from(in_view) * 100)
++            .checked_div(u128::from(available))
++            .unwrap_or_default();
++        if budget_percent >= 90 {
+             warnings.push(format!(
+-                "The view uses {}% of the available budget.",
+-                in_view * 100 / available
++                "The view uses {budget_percent}% of the available budget."
+             ));
+         }
+         if let ClearingOutcome::SkippedBelowMinimum { would_save } = &clearing.outcome {
+diff --git a/nutcracker-engine-src/crates/application/context-manager/tests/token_limits.rs b/nutcracker-engine-src/crates/application/context-manager/tests/token_limits.rs
+new file mode 100644
+--- /dev/null
++++ b/nutcracker-engine-src/crates/application/context-manager/tests/token_limits.rs
+@@ -0,0 +1,161 @@
++use context_manager::{ContextManager, Error, Focus, NewEntry, Policy, Role};
++
++fn session() -> (ContextManager, u64) {
++    let mut manager = ContextManager::new(Policy::default()).unwrap();
++    let id = manager
++        .add(NewEntry::new(Role::User, "original content"))
++        .unwrap();
++    (manager, id)
++}
++
++fn oversized_entry() -> NewEntry {
++    let mut entry = NewEntry::new(Role::User, "oversized content");
++    entry.tokens = Some(u64::MAX);
++    entry
++}
++
++fn check_builds(manager: &mut ContextManager) {
++    manager.build().unwrap();
++    manager
++        .build_with(Some(&Focus {
++            task: "original content".into(),
++            ..Focus::default()
++        }))
++        .unwrap();
++}
++
++fn check_rejection(manager: &mut ContextManager, saved: &str, id: u64) {
++    assert_eq!(manager.save().unwrap(), saved);
++    assert_eq!(manager.len(), 1);
++    assert_eq!(manager.versions(id).unwrap().len(), 1);
++    assert_eq!(manager.restore(id).unwrap(), "original content");
++    assert_eq!(manager.search("original", 10)[0].id, id);
++    assert!(manager.search("oversized", 10).is_empty());
++}
++
++#[test]
++fn oversized_add() {
++    let (mut manager, id) = session();
++    let saved = manager.save().unwrap();
++    let result = manager.add(oversized_entry());
++    check_builds(&mut manager);
++    assert!(matches!(result, Err(Error::InvalidEntry(_))));
++    check_rejection(&mut manager, &saved, id);
++}
++
++#[test]
++fn oversized_correction() {
++    let (mut manager, id) = session();
++    let saved = manager.save().unwrap();
++    let result = manager.correct(id, "oversized correction".into(), Some(u64::MAX));
++    check_builds(&mut manager);
++    assert!(matches!(result, Err(Error::InvalidEntry(_))));
++    check_rejection(&mut manager, &saved, id);
++}
++
++#[test]
++fn oversized_compaction() {
++    let (mut manager, id) = session();
++    let saved = manager.save().unwrap();
++    let result = manager.compact(vec![id], "oversized summary".into(), Some(u64::MAX), 0);
++    check_builds(&mut manager);
++    assert!(matches!(result, Err(Error::InvalidEntry(_))));
++    check_rejection(&mut manager, &saved, id);
++}
++
++fn oversized_policy() -> Policy {
++    Policy {
++        per_message_overhead_tokens: u64::MAX,
++        ..Policy::default()
++    }
++}
++
++#[test]
++fn oversized_overhead_on_new() {
++    let result = ContextManager::new(oversized_policy());
++    if let Ok(mut manager) = result {
++        manager
++            .add(NewEntry::new(Role::User, "original content"))
++            .unwrap();
++        check_builds(&mut manager);
++        panic!("new accepted an oversized message overhead");
++    }
++    assert!(matches!(result, Err(Error::InvalidPolicy(_))));
++}
++
++#[test]
++fn oversized_overhead_on_set_policy() {
++    let (mut manager, id) = session();
++    let saved = manager.save().unwrap();
++    let result = manager.set_policy(oversized_policy());
++    check_builds(&mut manager);
++    assert!(matches!(result, Err(Error::InvalidPolicy(_))));
++    check_rejection(&mut manager, &saved, id);
++}
++
++#[cfg(feature = "openai-tokenizers")]
++#[test]
++fn oversized_scaled_batch_entry() {
++    let (mut manager, id) = session();
++    let saved = manager.save().unwrap();
++    let mut tokenizer = context_manager::TokenizerSpec::exact("cl100k_base");
++    tokenizer.scale = f64::MAX;
++    let result = manager.add_many(
++        vec![NewEntry::new(Role::User, "oversized batch entry")],
++        Some(&tokenizer),
++    );
++    check_builds(&mut manager);
++    let error = result.unwrap_err();
++    assert_eq!(error.index, 0);
++    assert!(error.added.is_empty());
++    assert!(matches!(error.error, Error::InvalidEntry(_)));
++    check_rejection(&mut manager, &saved, id);
++}
++
++#[test]
++fn oversized_tokens_in_saved_journal() {
++    let (manager, _) = session();
++    let mut saved: serde_json::Value = serde_json::from_str(&manager.save().unwrap()).unwrap();
++    // Legacy session files omit the checksum, so loading reaches journal replay.
++    saved.as_object_mut().unwrap().remove("checksum");
++    saved["ops"][0]["tokens"] = u64::MAX.into();
++    let result = ContextManager::load(&saved.to_string());
++    if let Ok(mut reloaded) = result {
++        check_builds(&mut reloaded);
++        panic!("load accepted oversized journal tokens");
++    }
++    assert!(matches!(result, Err(Error::BadSession(message)) if message.contains("INVALID_ENTRY")));
++}
++
++#[test]
++fn maximum_token_cost_builds_after_reload() {
++    use context_manager::{MAX_ENTRY_TOKENS, MAX_MESSAGE_OVERHEAD_TOKENS};
++
++    let total = 2 * (MAX_ENTRY_TOKENS + MAX_MESSAGE_OVERHEAD_TOKENS);
++    let mut manager = ContextManager::new(Policy {
++        max_input_tokens: total,
++        reserved_output_tokens: 0,
++        per_message_overhead_tokens: MAX_MESSAGE_OVERHEAD_TOKENS,
++        ..Policy::default()
++    })
++    .unwrap();
++    for content in ["first entry", "second entry"] {
++        let mut entry = NewEntry::new(Role::User, content);
++        entry.tokens = Some(MAX_ENTRY_TOKENS);
++        manager.add(entry).unwrap();
++    }
++    let mut manager = ContextManager::load(&manager.save().unwrap()).unwrap();
++    assert_eq!(manager.build().unwrap().report.tokens_in_view, total);
++    let focus = Focus {
++        task: "first entry".into(),
++        ..Focus::default()
++    };
++    assert_eq!(
++        manager
++            .build_with(Some(&focus))
++            .unwrap()
++            .report
++            .tokens_in_view,
++        total
++    );
++}

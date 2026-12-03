@@ -10,12 +10,7 @@ description = "Nutcracker: manage large LLM contexts without losing information 
 readme = "README.md"
 requires-python = ">=3.10"
 
-# Core runtime dependencies.
-# Installed automatically with: pip install nutcracker-ai
-dependencies = [
-    "anthropic>=2.3,<3",
-    "google-genai>=2.33,<3",
-]
+dependencies = []
 
 license = "MIT"
 license-files = ["LICENSE"]
@@ -42,7 +37,14 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.scripts]
+nutcracker = "nutcracker_ai.outputs.cli:main"
+
 [project.optional-dependencies]
+
+mcp = ["mcp>=1,<2"]
+anthropic = ["anthropic>=2.3,<3"]
+google = ["google-genai>=2.33,<3"]
 
 # Individual provider integrations
 openai = [
@@ -80,8 +82,9 @@ tiktoken = [
 ]
 
 # All optional runtime integrations.
-# Anthropic and Google are already core dependencies.
 all = [
+    "anthropic>=2.3,<3",
+    "google-genai>=2.33,<3",
     "openai>=1.0,<4",
     "mem0ai",
     "llmlingua",
@@ -99,6 +102,8 @@ test = [
 # Full developer/test environment.
 # This includes every optional integration.
 dev = [
+    "anthropic>=2.3,<3",
+    "google-genai>=2.33,<3",
     "pytest>=8,<10",
     "openai>=1.0,<4",
     "mem0ai",
@@ -110,7 +115,7 @@ dev = [
 ]
 
 [tool.maturin]
-manifest-path = "crates/context-python/Cargo.toml"
+manifest-path = "crates/interfaces/context-python/Cargo.toml"
 python-source = "python"
 module-name = "nutcracker_ai._core"
 features = ["pyo3/extension-module"]

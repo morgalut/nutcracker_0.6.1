@@ -4,6 +4,19 @@ Lower Claude Code costs, measured rather than claimed: a Claude Code plugin that
 Claude's context, plus the context engine it is built on, plus the A/B harness and every raw result behind the
 numbers.
 
+## Start here
+
+| If you want to | Open |
+|---|---|
+| Install or configure the Claude Code plugin | [Plugin guide](nutcracker-claude-code/README.md) |
+| Work on plugin hooks, commands, or the MCP server | [Plugin source](nutcracker-claude-code/) and [tests](nutcracker-claude-code/tests/) |
+| Work on the Rust context engine or Python API | [Engine guide](nutcracker-engine-src/README.md), [Rust crate layers](nutcracker-engine-src/crates/), and [Python package](nutcracker-engine-src/python/nutcracker_ai/) |
+| Understand the system design, known defects and open decisions | [Architecture](docs/ARCHITECTURE.md) and [system review](docs/review/SYSTEM_REVIEW.md) |
+| Browse experiments and results | [Evidence index](docs/evidence/EVIDENCE.md), [A/B harness](nutcracker-claude-code/ab/), and [raw results](nutcracker-claude-code/ab_results/) |
+| Build or release | [Build script](build.sh), [release guide](VERSIONING.md), and [release tools](tools/) |
+
+## Measured results
+
 | What saves money | Measured effect | Evidence |
 |---|---|---|
 | Send routine work to Haiku (`/nutcracker:quick …`) | **8.9× cheaper**, 27/27 tasks solved either way | `v05_sonnet_merged` vs `v05_haiku_merged` |
@@ -23,24 +36,6 @@ What it means for the product: [`docs/feasibility/FEASIBILITY_REPORT.md`](docs/f
 /nutcracker:setup
 ```
 Details, settings and how it works: [`nutcracker-claude-code/README.md`](nutcracker-claude-code/README.md).
-
-## Repository layout
-
-```
-.claude-plugin/marketplace.json   Claude Code marketplace (points at nutcracker-claude-code/)
-nutcracker-claude-code/           the plugin: hooks, MCP server, /nutcracker:quick, /nutcracker:setup
-  ab/                             A/B harness, task suites, pre-registrations (PREREG_*.md)
-  ab_results/                     raw data of every run (results.jsonl, streams, reports)
-nutcracker-engine-src/            the context engine: Rust core + Python API (PyPI: nutcracker-ai)
-docs/
-  evidence/EVIDENCE.md            generated evidence index (tools/evidence.py)
-  feasibility/                    feasibility report
-  presentations/                  one deck per release tag (Marp Markdown)
-tools/                            check_release.py · bump_version.py · evidence.py
-build.sh                          full local build: tests, checks, zip
-VERSIONING.md                     versions, tags, release checklist
-.github/workflows/                ci · plugin-release · engine-release
-```
 
 ## Build, test, release
 

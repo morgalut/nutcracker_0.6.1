@@ -1,0 +1,10 @@
+[package]
+name="context-auth"
+version="0.1.0"
+edition="2021"
+[dependencies]
+context-domain={path="../../domain/context-domain"}
+context-application={path="../context-application"}
+thiserror="2"
+[dev-dependencies]
+context-memory={path="../../infrastructure/context-memory"}

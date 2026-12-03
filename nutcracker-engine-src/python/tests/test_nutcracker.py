@@ -292,3 +292,23 @@ def test_llamaindex_nodes_dedupe_and_order():
     assert len(ids) == 3
     assert [e.reason for e in v.excluded] == ["DUPLICATE"]
     assert "[source: a.md]" in v.items[0].content and "other" in v.items[0].content
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
+def test_async_load_forwards_audit_path(tmp_path):
+    import json
+
+    path = tmp_path / "audit.json"
+
+    async def main():
+        original = NutCracker()
+        original.user("historical entry")
+        loaded = await AsyncNutCracker.load(original.save(), audit_path=path)
+        loaded.user("later entry")
+        loaded.close_audit()
+
+    asyncio.run(main())
+    snapshot = json.loads(path.read_text(encoding="utf-8").split("\n", 1)[1])
+    assert sorted(event["kind"] for event in snapshot["audit"].values()) == [
+        "context.create", "context.session_loaded",
+    ]

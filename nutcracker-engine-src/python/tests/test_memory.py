@@ -1,6 +1,7 @@
 """v0.4: search keys, key extractors, timestamps + time ranges, version keys, coverage, reading helpers."""
 import datetime as dt
 import json
+import sys
 
 import pytest
 
@@ -31,8 +32,11 @@ def test_keys_never_reach_the_model_and_bridge_vocabulary():
 
 def test_key_extractor_and_sync_keys_with_failures():
     calls = []
+    failing = False
 
     def fake(texts):
+        if failing:
+            raise RuntimeError("down")
         calls.append(len(texts))
         return [["user owns a piano"] if "B1" in t else [] for t in texts]
 
@@ -43,12 +47,12 @@ def test_key_extractor_and_sync_keys_with_failures():
     assert ctx.sync_keys() == 0, "already processed entries are not sent again"
     ctx.user("another B1 note")
 
-    def broken(texts):
-        raise RuntimeError("down")
-
-    ctx._key_extractor = broken
-    with pytest.warns(RuntimeWarning):
+    failing = True
+    with pytest.warns(RuntimeWarning, match="key_extractor failed") as caught:
+        call_line = sys._getframe().f_lineno + 1
         assert ctx.sync_keys() == 0
+    assert len(caught) == 1
+    assert (caught[0].filename, caught[0].lineno) == (__file__, call_line)
 
 
 def test_llm_extractor_parses_json_and_escapes_material():

@@ -1,0 +1,27 @@
+[package]
+name = "context-manager"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+description = "Lossless, poisoning-aware context window management on top of the immutable context core."
+
+[dependencies]
+context-domain = { path = "../../domain/context-domain" }
+context-application = { path = "../context-application" }
+context-memory = { path = "../../infrastructure/context-memory" }
+context-planner = { path = "../../domain/context-planner" }
+context-audit = { path = "../../infrastructure/context-audit" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+rustc-hash = "2"
+rayon = "1"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+uuid = "1"
+tiktoken-rs = { version = "0.12", optional = true }
+
+[features]
+default = ["openai-tokenizers"]
+# Exact token counts for OpenAI encodings, offline (vocabularies are embedded in the binary).
+openai-tokenizers = ["dep:tiktoken-rs"]

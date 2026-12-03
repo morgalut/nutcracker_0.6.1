@@ -1,4 +1,4 @@
-# Nutcracker for Claude Code — v0.7.0
+# Nutcracker for Claude Code — v0.8.0
 
 A Claude Code plugin and test bench built on the Nutcracker context engine. It keeps large command output
 out of Claude's context, routes routine requests to a cheaper model, and comes with an A/B harness that
@@ -36,11 +36,15 @@ Each API call costs about $0.008 on Sonnet, so **the number of turns is the mult
 ## What's in the box
 
 ```
-.claude-plugin/plugin.json   plugin manifest (v0.7.0)
+.claude-plugin/plugin.json   plugin manifest (v0.8.0)
 hooks/hooks.json             PreToolUse (Bash wrapper), PostToolUse (other tools), SessionStart (cleanup)
 .mcp.json                    stdio MCP server: grep_context / restore_context / search_context
 commands/quick.md            /nutcracker:quick — run a routine request on Haiku
 commands/setup.md            /nutcracker:setup — one-time engine install
+commands/doctor.md           /nutcracker:doctor — read-only health check (setup.py --check)
+commands/savings.md          /nutcracker:savings — context and money saved, quality check, HTML report
+scripts/nc_savings.py        builds that report from scripts/nc_ledger.py's sizes-only ledger
+skills/guide/SKILL.md        what Claude reads when a user asks about the plugin
 scripts/run.sh               picks the Python with the engine (NUTCRACKER_PYTHON, setup venv, python3)
 scripts/setup.py             installs the engine into ~/.nutcracker/venv
 scripts/nc_hook.py           the hooks: wrap Bash, gist large output, deltas for reruns, stats
@@ -68,6 +72,18 @@ it from then on; no environment variables needed. Until it is done, each session
 not to the model) and the plugin stays out of the way. Restart Claude Code after setup so the MCP tools load.
 Updates: `claude plugin marketplace update nutcracker`.
 
+See what it saved: `/nutcracker:savings` prints a summary and writes `~/.nutcracker/savings-report.html`
+(tokens kept out of context, dollars at Opus/Sonnet/Haiku prices, how often Claude needed the full output).
+
+Check it works: `/nutcracker:doctor` (changes nothing; its last line says OK or names the fix). Claude also knows the
+plugin: ask it "what does nutcracker do?" or "why is this output shortened?" and it answers from the plugin's own
+guide (`skills/guide`) and the MCP server's instructions.
+
+The plugin is copied into Claude Code's plugin cache, so client machines need no checkout of this repository.
+While the GitHub repository is private, `/plugin marketplace add` only works for people with read access
+(GitHub login or `GITHUB_TOKEN` in the environment); make it public to let anyone install.
+
+Works on Linux, macOS and Windows (Windows: install Git for Windows; Claude Code's Bash tool needs it too).
 Needs Python 3.10+. Setup installs `nutcracker-ai` from PyPI, or the wheel bundled in `engine_patch/` (Linux x86_64).
 Other platforms before the engine is on PyPI: build it from `nutcracker-engine-src` (`pip install maturin &&
 maturin build --release`) and `pip install` the wheel into `~/.nutcracker/venv`.

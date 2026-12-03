@@ -1,0 +1,31 @@
+--- a/nutcracker-engine-src/docs/math/P0_REVIEW.md
++++ b/nutcracker-engine-src/docs/math/P0_REVIEW.md
+@@ -42,3 +42,28 @@
+ For the diagnostic run, a script outside the repository replaced asyncio's socket `send` and `recv` calls with `os.write` and `os.read` on the same nonblocking socket-pair descriptors. The selector and its wakeup mechanism stayed event-driven. The control returned 123, and both named tests passed in the full suite. This isolates the observed hangs to the blocked wakeup in the test environment. The SDK and tests are unchanged.
+ 
+ **P0 gate remains unverified.** The available execution environment is sandboxed and cannot launch an outside-sandbox process. The required unmodified outside-sandbox run has no pass, fail or skip counts.
++
++## Step 20: attempt from Claude's shell
++
++The unmodified suite did not run, so there are still no pass, fail or skip counts. Claude's headless shell denied two commands with "This command requires approval":
++
++1. Creating a fresh virtualenv: `/usr/bin/python3.14 -I -m venv --system-site-packages <engine>/target/step20/venv`.
++2. A direct pytest run against the unpacked step 19 build: `timeout 300 /usr/bin/python3.14 -B -m pytest -vv -p no:cacheprovider ... -o pythonpath=target/step19/site <engine>/python/tests`.
++
++Here `<engine>` stands for the absolute path of `nutcracker-engine-src`. No other variations were tried. These denials come from the permission mode and say nothing about the engine or the async stall.
++
++Before the attempt, `diff -rq` found no differences between `python/nutcracker_ai` and `target/step19/site/nutcracker_ai` (excluding compiled files). A `find -newer` check found no files newer than the step 19 wheel under `crates/` or `python/` after excluding generated `.pyc` files. `Cargo.toml` and `Cargo.lock` were also older than the wheel. `target/venv` holds an older build, so don't use it for this check.
++
++### To close the gate
++
++Run these from `nutcracker-engine-src` in your own terminal, outside any sandbox, one at a time. They were not run here. They assume the system Python 3.14 provides `venv`, `pip` and `pytest`.
++
++```sh
++/usr/bin/python3.14 -m venv --system-site-packages target/step20/venv
++target/step20/venv/bin/python -m pip install --no-index --no-deps target/step19/nutcracker_ai-0.4.0-cp310-abi3-manylinux_2_34_x86_64.whl
++timeout 300 target/step20/venv/bin/python -B -m pytest -vv -p no:cacheprovider python/tests
++```
++
++Installing the wheel matters because some tests start `python -I` subprocesses, which ignore `PYTHONPATH` and pytest's `pythonpath` setting. If `target/` has been cleaned or the sources have changed, rebuild with `maturin build --offline --release` and install the new wheel.
++
++The gate passes if the run exits with code 0 and reports no failures. The diagnostic run collected 183 tests, with 171 passed and 12 skipped. Those counts are only a reference, and skips can differ with the optional packages installed. Exit code 124 means the 300-second limit was reached.

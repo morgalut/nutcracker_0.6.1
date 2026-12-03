@@ -16,7 +16,7 @@ SHA-256 over:
 Domains in use: `version.content` (payload bytes only), `assembly.manifest`, `audit.snapshot`.
 
 Golden vectors were generated independently with Python `hashlib` and are asserted in
-`crates/context-domain/tests/digest_contract.rs`. Any change to this profile is a new profile
+`crates/domain/context-domain/tests/digest_contract.rs`. Any change to this profile is a new profile
 (`v2`), never an edit.
 
 ## NOT frozen: canonical JSON

@@ -26,6 +26,7 @@ from .diagnostics import Alert, Diagnosis, Finding
 from .errors import (
     AlreadyCoveredError,
     AuditUnavailableError,
+    AuditUncertainError,
     BadSessionError,
     BudgetExceededError,
     DuplicateToolCallIdError,
@@ -40,6 +41,7 @@ from .errors import (
     UnsupportedConversationError,
     UntrustedInstructionError,
 )
+from .outputs.runtime import CaptureResult, NutcrackerRuntime
 from .profiles import ModelProfile
 from .types import CheckResult, ClearToolResults, Entry, Excluded, Policy, Report, SearchHit, Version, View, ViewItem
 
@@ -47,11 +49,11 @@ estimate_tokens = _core.estimate_tokens
 __version__ = _core.__version__  # single source of truth: the Cargo version, checked against pyproject by tools/release_gate.py
 
 __all__ = [
-    "NutCracker", "AsyncNutCracker", "ContextEngine", "ModelProfile", "Policy", "ClearToolResults", "View",
+    "NutcrackerRuntime", "CaptureResult", "NutCracker", "AsyncNutCracker", "ContextEngine", "ModelProfile", "Policy", "ClearToolResults", "View",
     "ViewItem", "SearchHit", "Excluded", "Report", "Entry", "Version", "CheckResult", "estimate_tokens", "counters",
     "profiles", "providers", "signals", "summarizers", "NutCrackerError", "UnknownEntryError",
     "InvalidEntryError", "InvalidPolicyError", "UntrustedInstructionError", "DuplicateToolCallIdError",
-    "AlreadyCoveredError", "BudgetExceededError", "IntegrityError", "AuditUnavailableError", "StorageError",
+    "AlreadyCoveredError", "BudgetExceededError", "IntegrityError", "AuditUnavailableError", "AuditUncertainError", "StorageError",
     "BadSessionError", "StaleViewError", "UnsupportedConversationError", "RequiredFactMissingError",
     "Alert", "Diagnosis", "Finding", "diagnostics", "__version__",
 ]
