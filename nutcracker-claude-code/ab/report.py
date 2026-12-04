@@ -10,6 +10,7 @@ Verdict (stated before any data):
 from __future__ import annotations
 
 import json
+import sys
 import random
 import statistics
 from collections import defaultdict
@@ -29,7 +30,7 @@ METRICS = [
 
 def load(path: Path) -> list[dict]:
     rows = []
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             rows.append(json.loads(line))
     latest = {}
@@ -168,8 +169,8 @@ def markdown(s: dict, meta: dict) -> str:
 
 def write(results: Path, out_dir: Path, meta: dict) -> dict:
     s = summarize(load(results))
-    (out_dir / "summary.json").write_text(json.dumps({"meta": meta, **s}, indent=2, default=str))
-    (out_dir / "report.md").write_text(markdown(s, meta))
+    (out_dir / "summary.json").write_text(json.dumps({"meta": meta, **s}, indent=2, default=str), encoding="utf-8")
+    (out_dir / "report.md").write_text(markdown(s, meta), encoding="utf-8")
     return s
 
 
@@ -183,18 +184,18 @@ if __name__ == "__main__":
     a = ap.parse_args()
     out = a.out or a.dirs[0]
     out.mkdir(parents=True, exist_ok=True)
-    metas = [json.loads((d / "meta.json").read_text()) for d in a.dirs if (d / "meta.json").exists()]
+    metas = [json.loads((d / "meta.json").read_text(encoding="utf-8")) for d in a.dirs if (d / "meta.json").exists()]
     meta = dict(metas[0]) if metas else {}
     if len(a.dirs) > 1:
         meta["tasks"] = [t for m in metas for t in m.get("tasks", [])]
         meta["suite"] = "+".join(m.get("suite", "?") for m in metas)
         merged = out / "results.jsonl"
-        merged.write_text("".join((d / "results.jsonl").read_text() for d in a.dirs))
-        (out / "meta.json").write_text(json.dumps(meta, indent=2))
+        merged.write_text("".join((d / "results.jsonl").read_text(encoding="utf-8") for d in a.dirs), encoding="utf-8")
+        (out / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     src = out / "results.jsonl"
     if a.pair:
         x, y = [t.strip() for t in a.pair.split(",")]
-        rows = [json.loads(l) for l in src.read_text().splitlines() if l.strip()]
+        rows = [json.loads(l) for l in src.read_text(encoding="utf-8").splitlines() if l.strip()]
         keep = []
         for r in rows:
             if r["arm"] in (x, y):
@@ -202,8 +203,9 @@ if __name__ == "__main__":
                 keep.append(json.dumps(r))
         out = out / f"pair_{x}{y}"
         out.mkdir(exist_ok=True)
-        (out / "results.jsonl").write_text("\n".join(keep) + "\n")
+        (out / "results.jsonl").write_text("\n".join(keep) + "\n", encoding="utf-8")
         meta = dict(meta, pair=f"{x} (shown as A) vs {y} (shown as B)")
         src = out / "results.jsonl"
     write(src, out, meta)
-    print((out / "report.md").read_text())
+    text = (out / "report.md").read_text(encoding="utf-8")
+    sys.stdout.buffer.write(text.encode("utf-8") + b"\n")  # the report has non-ASCII signs; Windows' console code page lacks them

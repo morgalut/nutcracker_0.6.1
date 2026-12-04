@@ -1,0 +1,412 @@
+diff --git a/nutcracker-engine-src/docs/math/VECTOR_BENCHMARK.md b/nutcracker-engine-src/docs/math/VECTOR_BENCHMARK.md
+new file mode 100644
+--- /dev/null
++++ b/nutcracker-engine-src/docs/math/VECTOR_BENCHMARK.md
+@@ -0,0 +1,100 @@
++# Step 12 · Isolated dense vector scoring
++
++The benchmark scans a contiguous row-major matrix of normalized `f32` vectors and writes one
++clamped `f32` score per row. The scalar kernel matches the current dense search dot product in
++`crates/application/context-manager/src/search/vectors.rs`. The AVX kernel converts four components
++at a time to `f64` and adds products into four `f64` lanes before reducing them. Rayon runs each
++kernel over the same row and output buffers with a dedicated four-thread pool.
++
++## Reproduction
++
++From `nutcracker-engine-src`:
++
++```bash
++export CARGO_TARGET_DIR="$PWD/target/step12/cargo"
++cargo build --locked --offline --release --manifest-path tools/vector-bench/Cargo.toml
++mkdir -p target/step12/final
++for run in 1 2 3; do
++  taskset -c 0-3 "$CARGO_TARGET_DIR/release/nutcracker-vector-bench" 4 > "target/step12/final/run-${run}.csv"
++done
++```
++
++Measured on Linux 7.0.0-44-generic, x86-64, AMD Ryzen 7 7800X3D, Rust 1.99.1, and Rayon
++1.12.0 using the default release profile. The mask selected four distinct physical cores on
++this host. Each run sampled 101 scans per case after 12 warmups, rotating backend order each
++round. The deterministic matrix and query were reused in each case. The matrices ranged from
++1 KiB to 384 MiB. Timed work includes dispatch, scanning and writing preallocated scores.
++Normalization, allocations, permission checks, best-chunk aggregation, and top-K selection
++are outside the timed region. Throughput is rows divided by median scan time for a single
++query. The repeated scans reflect reuse of the same data, with cache residency depending on
++matrix size. CPU frequency and other host activity were uncontrolled.
++
++## Coverage
++
++The benchmark checks every generated row score against the scalar reference with an absolute
++tolerance of `1e-5`. Separate assertions cover positive and negative collinearity, cancellation,
++normalization of maximal and subnormal finite `f32` inputs, and scalar tails on non-multiples of
++four. Top-K order for near ties and end-to-end search latency require separate validation.
++
++Rayon was cached offline. SimSIMD, Faer and Criterion were absent from the local crate cache
++and static.crates.io failed to resolve. SimSIMD and Faer have no measured results here. The AVX
++numbers describe the standalone kernel above. Batched matrix multiplication was unmeasured.
++The benchmark has its own manifest and lockfile outside the production Cargo workspace.
++
++## Results
++
++Latency in microseconds, reported as the median of the three per-run p95 values. Speedup compares each shape’s fastest p95 with scalar.
++
++| Rows | Dimensions | Scalar | Rayon scalar | AVX | Rayon AVX | Best speedup |
++| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
++| 1 | 256 | 0.201 | 0.210 | 0.080 | 0.080 | 2.51× |
++| 1 | 1,024 | 0.792 | 0.801 | 0.221 | 0.231 | 3.58× |
++| 1 | 3,072 | 2.325 | 2.335 | 0.612 | 0.612 | 3.80× |
++| 16 | 256 | 2.435 | 4.309 | 0.551 | 3.306 | 4.42× |
++| 16 | 1,024 | 9.949 | 5.691 | 2.394 | 3.778 | 4.16× |
++| 16 | 3,072 | 29.386 | 15.319 | 8.246 | 7.884 | 3.73× |
++| 128 | 256 | 21.530 | 14.417 | 4.148 | 9.277 | 5.19× |
++| 128 | 1,024 | 92.094 | 34.365 | 20.840 | 13.976 | 6.59× |
++| 128 | 3,072 | 260.763 | 92.514 | 65.283 | 28.965 | 9.00× |
++| 4,096 | 256 | 690.226 | 261.064 | 143.061 | 57.969 | 11.91× |
++| 4,096 | 1,024 | 2,864.867 | 1,022.985 | 601.146 | 236.738 | 12.10× |
++| 4,096 | 3,072 | 8,254.640 | 2,876.981 | 2,280.753 | 762.312 | 10.83× |
++| 32,768 | 256 | 5,046.312 | 1,892.178 | 1,161.196 | 409.324 | 12.33× |
++| 32,768 | 1,024 | 23,560.393 | 7,132.529 | 5,429.507 | 2,053.733 | 11.47× |
++| 32,768 | 3,072 | 71,998.460 | 18,723.927 | 16,964.559 | 7,501.946 | 9.60× |
++
++Throughput in millions of rows per second, using the median of the three per-run median scan rates.
++
++| Rows | Dimensions | Scalar | Rayon scalar | AVX | Rayon AVX |
++| ---: | ---: | ---: | ---: | ---: | ---: |
++| 1 | 256 | 5.000 | 5.000 | 14.286 | 14.286 |
++| 1 | 1,024 | 1.279 | 1.264 | 4.545 | 4.545 |
++| 1 | 3,072 | 0.432 | 0.430 | 1.637 | 1.637 |
++| 16 | 256 | 6.625 | 4.899 | 30.132 | 6.465 |
++| 16 | 1,024 | 1.613 | 3.784 | 6.826 | 5.525 |
++| 16 | 3,072 | 0.545 | 1.161 | 2.218 | 3.758 |
++| 128 | 256 | 6.795 | 12.087 | 31.699 | 22.812 |
++| 128 | 1,024 | 1.652 | 4.407 | 7.062 | 13.364 |
++| 128 | 3,072 | 0.547 | 1.493 | 2.232 | 4.942 |
++| 4,096 | 256 | 6.821 | 19.573 | 31.210 | 85.349 |
++| 4,096 | 1,024 | 1.639 | 4.852 | 6.979 | 21.921 |
++| 4,096 | 3,072 | 0.543 | 1.783 | 2.190 | 7.084 |
++| 32,768 | 256 | 6.816 | 21.148 | 30.832 | 107.809 |
++| 32,768 | 1,024 | 1.629 | 5.881 | 6.594 | 21.334 |
++| 32,768 | 3,072 | 0.537 | 2.047 | 2.063 | 4.978 |
++
++Maximum observed absolute error versus scalar on the generated rows was 0 after rounding to the stored score type. All edge assertions passed.
++
++## Implications for step 13
++
++Serial AVX reduced p95 in all 15 shapes, by 2.51–5.19×. Four-thread Rayon with AVX
++had the lowest p95 in all six shapes with at least 4,096 rows, where it was
++9.60–12.33× faster than scalar. At 128 rows, the faster backend depended on dimension.
++For 128 × 256, parallel AVX raised p95 from 4.148 to 9.277 microseconds. At
++32,768 × 3,072, it reduced p95 from 72.0 ms with scalar and 17.0 ms with serial AVX
++to 7.50 ms.
++
++These measurements support validating serial AVX with scalar fallback in the existing
++search path. A production Rayon cutoff needs measurements with real candidate density,
++filtering, sorting, and concurrent queries because this harness gives one scan exclusive
++use of its worker pool. The largest matrix on this host exceeded the 96 MiB L3 cache.
+diff --git a/nutcracker-engine-src/docs/math/changes/README.md b/nutcracker-engine-src/docs/math/changes/README.md
+--- a/nutcracker-engine-src/docs/math/changes/README.md
++++ b/nutcracker-engine-src/docs/math/changes/README.md
+@@ -18,6 +18,7 @@
+ | 8b. Load option order (follow-up to step 8) | [step-08b-load-option-order.diff](step-08b-load-option-order.diff) | 2 changed (`engine.py`, `test_engine.py`) | 13 | 3 |
+ | 10. Review: dot product precision | [step-10-review-dot-precision.diff](step-10-review-dot-precision.diff) | 1 changed (`vectors.rs`, including its test) | 16 | 4 |
+ | 10. Review: saved policy on load | [step-10-review-load-policy.diff](step-10-review-load-policy.diff) | 3 changed (`engine.py`, `persistence.py`, `test_engine.py`) | 56 | 9 |
++| 12. Isolated dense vector benchmark | [step-12-vector-benchmark.diff](step-12-vector-benchmark.diff) | 4 new files, 1 changed document | 382 | 0 |
+ 
+ The last patch comes after 8b. `NutCracker.load` passes the saved policy to the class constructor
+ again, so subclasses see it. It replays the session without an audit path first, then constructs the
+diff --git a/nutcracker-engine-src/tools/vector-bench/Cargo.lock b/nutcracker-engine-src/tools/vector-bench/Cargo.lock
+new file mode 100644
+--- /dev/null
++++ b/nutcracker-engine-src/tools/vector-bench/Cargo.lock
+@@ -0,0 +1,61 @@
++# This file is automatically @generated by Cargo.
++# It is not intended for manual editing.
++version = 4
++
++[[package]]
++name = "crossbeam-deque"
++version = "0.8.8"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
++dependencies = [
++ "crossbeam-epoch",
++ "crossbeam-utils",
++]
++
++[[package]]
++name = "crossbeam-epoch"
++version = "0.9.21"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
++dependencies = [
++ "crossbeam-utils",
++]
++
++[[package]]
++name = "crossbeam-utils"
++version = "0.8.23"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
++
++[[package]]
++name = "either"
++version = "1.19.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
++
++[[package]]
++name = "nutcracker-vector-bench"
++version = "0.1.0"
++dependencies = [
++ "rayon",
++]
++
++[[package]]
++name = "rayon"
++version = "1.12.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
++dependencies = [
++ "either",
++ "rayon-core",
++]
++
++[[package]]
++name = "rayon-core"
++version = "1.13.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
++dependencies = [
++ "crossbeam-deque",
++ "crossbeam-utils",
++]
+diff --git a/nutcracker-engine-src/tools/vector-bench/Cargo.toml b/nutcracker-engine-src/tools/vector-bench/Cargo.toml
+new file mode 100644
+--- /dev/null
++++ b/nutcracker-engine-src/tools/vector-bench/Cargo.toml
+@@ -0,0 +1,10 @@
++[package]
++name = "nutcracker-vector-bench"
++version = "0.1.0"
++edition = "2021"
++publish = false
++
++[workspace]
++
++[dependencies]
++rayon = "=1.12.0"
+diff --git a/nutcracker-engine-src/tools/vector-bench/src/main.rs b/nutcracker-engine-src/tools/vector-bench/src/main.rs
+new file mode 100644
+--- /dev/null
++++ b/nutcracker-engine-src/tools/vector-bench/src/main.rs
+@@ -0,0 +1,210 @@
++use rayon::prelude::*;
++use std::hint::black_box;
++use std::time::Instant;
++
++const SAMPLES: usize = 101;
++const WARMUP: usize = 12;
++const TOLERANCE: f32 = 1e-5;
++type Dot = fn(&[f32], &[f32]) -> f64;
++
++fn scalar(row: &[f32], query: &[f32]) -> f64 {
++    row.iter()
++        .zip(query)
++        .map(|(&a, &b)| f64::from(a) * f64::from(b))
++        .sum()
++}
++
++#[cfg(target_arch = "x86_64")]
++mod x86 {
++    use std::arch::x86_64::*;
++
++    // The caller selects this kernel only after checking AVX support.
++    #[target_feature(enable = "avx")]
++    pub(super) unsafe fn dot(row: &[f32], query: &[f32]) -> f64 {
++        let mut sum = _mm256_setzero_pd();
++        let (rows, row_tail) = row.as_chunks::<4>();
++        let (queries, query_tail) = query.as_chunks::<4>();
++        for (a, b) in rows.iter().zip(queries) {
++            // Each chunk contains four readable floats; the loads allow unaligned addresses.
++            let a = unsafe { _mm256_cvtps_pd(_mm_loadu_ps(a.as_ptr())) };
++            let b = unsafe { _mm256_cvtps_pd(_mm_loadu_ps(b.as_ptr())) };
++            sum = _mm256_add_pd(sum, _mm256_mul_pd(a, b));
++        }
++        let mut lanes = [0.0; 4];
++        unsafe { _mm256_storeu_pd(lanes.as_mut_ptr(), sum) };
++        lanes.iter().sum::<f64>() + super::scalar(row_tail, query_tail)
++    }
++}
++
++fn avx_kernel() -> Option<Dot> {
++    #[cfg(target_arch = "x86_64")]
++    if std::arch::is_x86_feature_detected!("avx") {
++        return Some(|row, query| {
++            assert_eq!(row.len(), query.len());
++            // Feature detection gates this function pointer.
++            unsafe { x86::dot(row, query) }
++        });
++    }
++    None
++}
++
++struct Backend {
++    name: &'static str,
++    parallel: bool,
++    dot: Dot,
++}
++
++impl Backend {
++    fn score(&self, rows: &[f32], query: &[f32], out: &mut [f32]) {
++        let score = |row| (self.dot)(row, query).clamp(-1.0, 1.0) as f32;
++        if self.parallel {
++            out.par_iter_mut()
++                .zip(rows.par_chunks_exact(query.len()))
++                .for_each(|(slot, row)| *slot = score(row));
++        } else {
++            out.iter_mut()
++                .zip(rows.chunks_exact(query.len()))
++                .for_each(|(slot, row)| *slot = score(row));
++        }
++    }
++}
++
++fn normalize(vector: &mut [f32]) {
++    let norm = scalar(vector, vector).sqrt();
++    assert!(norm.is_finite() && norm > 0.0);
++    for value in vector {
++        *value = (f64::from(*value) / norm) as f32;
++    }
++}
++
++fn generated_vector(vector: &mut [f32], state: &mut u64) {
++    for value in vector.iter_mut() {
++        *state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
++        *value = ((*state >> 40) as f32 / (1 << 23) as f32) - 1.0;
++    }
++    normalize(vector);
++}
++
++fn check_scores(expected: &[f32], actual: &[f32]) -> f32 {
++    expected.iter().zip(actual).fold(0.0_f32, |max, (&a, &b)| {
++        let error = (a - b).abs();
++        assert!(error <= TOLERANCE, "expected {a}, got {b}");
++        max.max(error)
++    })
++}
++
++fn check_edge_cases(backends: &[Backend]) {
++    for dim in [1, 3, 4, 7, 3072, 3073] {
++        let mut query = vec![f32::MAX; dim];
++        normalize(&mut query);
++        let mut opposite = vec![-f32::from_bits(1); dim];
++        normalize(&mut opposite);
++        let mut cancelling = query.clone();
++        cancelling.iter_mut().step_by(2).for_each(|x| *x = -*x);
++        let rows = [query.clone(), opposite, cancelling].concat();
++        let expected = [
++            1.0,
++            -1.0,
++            if dim % 2 == 0 { 0.0 } else { -1.0 / dim as f32 },
++        ];
++        for backend in backends {
++            let mut out = [0.0; 3];
++            backend.score(&rows, &query, &mut out);
++            check_scores(&expected, &out);
++        }
++    }
++}
++
++fn measure(count: usize, dim: usize, backends: &[Backend]) {
++    let mut seed = 20261128;
++    let mut rows = vec![0.0; count * dim];
++    let mut query = vec![0.0; dim];
++    for row in rows.chunks_exact_mut(dim) {
++        generated_vector(row, &mut seed);
++    }
++    generated_vector(&mut query, &mut seed);
++
++    let mut reference = vec![0.0; count];
++    let mut out = vec![0.0; count];
++    backends[0].score(&rows, &query, &mut reference);
++    let errors: Vec<_> = backends
++        .iter()
++        .map(|backend| {
++            backend.score(&rows, &query, &mut out);
++            check_scores(&reference, &out)
++        })
++        .collect();
++    let mut times = vec![Vec::with_capacity(SAMPLES); backends.len()];
++    for round in 0..WARMUP + SAMPLES {
++        for offset in 0..backends.len() {
++            let index = (round + offset) % backends.len();
++            let start = Instant::now();
++            backends[index].score(black_box(&rows), black_box(&query), black_box(&mut out));
++            black_box(&out);
++            let elapsed = start.elapsed();
++            if round >= WARMUP {
++                times[index].push(elapsed);
++            }
++        }
++    }
++
++    for ((backend, mut samples), max_error) in backends.iter().zip(times).zip(errors) {
++        samples.sort_unstable();
++        let p50_us = samples[SAMPLES / 2].as_secs_f64() * 1e6;
++        let p95_us = samples[(95 * SAMPLES).div_ceil(100) - 1].as_secs_f64() * 1e6;
++        let rows_per_second = count as f64 / (p50_us / 1e6);
++        println!(
++            "{count},{dim},{},{p50_us:.3},{p95_us:.3},{rows_per_second:.0},{max_error:.3e}",
++            backend.name
++        );
++    }
++}
++
++fn main() {
++    let threads = std::env::args()
++        .nth(1)
++        .map_or(4, |value| value.parse().expect("positive thread count"));
++    assert!(threads > 0);
++    let pool = rayon::ThreadPoolBuilder::new()
++        .num_threads(threads)
++        .build()
++        .expect("Rayon thread pool");
++    let mut backends = vec![
++        Backend {
++            name: "scalar",
++            parallel: false,
++            dot: scalar,
++        },
++        Backend {
++            name: "rayon-scalar",
++            parallel: true,
++            dot: scalar,
++        },
++    ];
++    if let Some(dot) = avx_kernel() {
++        backends.extend([
++            Backend {
++                name: "avx",
++                parallel: false,
++                dot,
++            },
++            Backend {
++                name: "rayon-avx",
++                parallel: true,
++                dot,
++            },
++        ]);
++    } else {
++        eprintln!("AVX unavailable");
++    }
++    eprintln!("threads={threads}, samples={SAMPLES}, warmup={WARMUP}");
++    println!("rows,dimensions,backend,p50_us,p95_us,median_rows_per_second,max_abs_error");
++    pool.install(|| {
++        check_edge_cases(&backends);
++        for count in [1, 16, 128, 4096, 32768] {
++            for dim in [256, 1024, 3072] {
++                measure(count, dim, &backends);
++            }
++        }
++    });
++}

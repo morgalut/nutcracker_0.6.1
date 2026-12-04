@@ -1,0 +1,873 @@
+diff --git a/nutcracker-engine-src/crates/application/context-application/src/ports.rs b/nutcracker-engine-src/crates/application/context-application/src/ports.rs
+--- a/nutcracker-engine-src/crates/application/context-application/src/ports.rs
++++ b/nutcracker-engine-src/crates/application/context-application/src/ports.rs
+@@ -21,6 +21,8 @@
+     AuditRejected,
+     #[error("audit persistence unavailable")]
+     AuditUnavailable,
++    #[error("audit commit outcome unknown")]
++    AuditUncertain,
+     #[error("transaction already closed")]
+     Closed,
+ }
+@@ -91,11 +93,14 @@
+     Rejected,
+     #[error("audit persistence unavailable")]
+     Unavailable,
++    #[error("audit commit outcome unknown")]
++    Uncertain,
+ }
+ 
+ /// Durable audit port. `append` must be idempotent for the same
+ /// (tenant, principal, idempotency_key, request_digest) and must only return `Ok` once the record is
+ /// durable. Repositories call it BEFORE publishing a commit and fail closed on error.
++/// An uncertain append may have changed durable state and requires sink reconciliation.
+ pub trait AuditSink: Send + Sync {
+     fn append(&self, record: &DurableAuditRecord) -> Result<(), AuditSinkError>;
+ }
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/engine/audit_tests.rs b/nutcracker-engine-src/crates/application/context-manager/src/engine/audit_tests.rs
+new file mode 100644
+--- /dev/null
++++ b/nutcracker-engine-src/crates/application/context-manager/src/engine/audit_tests.rs
+@@ -0,0 +1,64 @@
++use super::*;
++use crate::model::{Kind, NewEntry, Role};
++use context_application::ports::{AuditSink, AuditSinkError, DurableAuditRecord};
++use std::sync::atomic::{AtomicBool, Ordering};
++
++#[derive(Default)]
++struct SwitchableSink(AtomicBool);
++
++impl AuditSink for SwitchableSink {
++    fn append(&self, _: &DurableAuditRecord) -> Result<(), AuditSinkError> {
++        if self.0.load(Ordering::Relaxed) {
++            Err(AuditSinkError::Uncertain)
++        } else {
++            Ok(())
++        }
++    }
++}
++
++#[test]
++fn cm_audit_01_uncertain_commit_leaves_the_engine_consistent() {
++    let sink = Arc::new(SwitchableSink::default());
++    let repo = MemoryRepository::new().with_audit_sink(sink.clone());
++    let mut engine = ContextManager::with_repo(Policy::default(), repo).unwrap();
++    let original = engine.add(NewEntry::new(Role::User, "original")).unwrap();
++    let history = engine.history();
++    let tool_call = |content| {
++        let mut entry = NewEntry::new(Role::Assistant, content);
++        entry.kind = Kind::ToolCall;
++        entry.tool_name = Some("tool".into());
++        entry.tool_call_id = Some("call".into());
++        entry
++    };
++
++    sink.0.store(true, Ordering::Relaxed);
++    for content in ["attempt", "attempt", "different"] {
++        let add = engine.add(tool_call(content)).unwrap_err();
++        let correct = engine.correct(original, content.into(), None).unwrap_err();
++        let compact = engine
++            .compact(vec![original], content.into(), None, 0)
++            .unwrap_err();
++        for error in [add, correct, compact] {
++            assert_eq!(error.code(), "AUDIT_UNCERTAIN");
++        }
++    }
++    let batch = engine
++        .add_many(vec![tool_call("attempt")], None)
++        .unwrap_err();
++    assert_eq!(batch.index, 0);
++    assert!(batch.added.is_empty());
++    assert_eq!(batch.error.code(), "AUDIT_UNCERTAIN");
++    assert_eq!(engine.len(), 1);
++    assert_eq!(engine.versions(original).unwrap().len(), 1);
++    assert_eq!(engine.history(), history);
++    assert_eq!(engine.restore(original).unwrap(), "original");
++
++    engine.quarantine(original, "test").unwrap();
++    assert!(engine.build().unwrap().items.is_empty());
++    let loaded = ContextManager::load(&engine.save().unwrap()).unwrap();
++    assert_eq!(loaded.history(), engine.history());
++    assert_eq!(loaded.restore(original).unwrap(), "original");
++
++    sink.0.store(false, Ordering::Relaxed);
++    assert_eq!(engine.add(tool_call("recovered")).unwrap(), original + 1);
++}
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/engine/mod.rs b/nutcracker-engine-src/crates/application/context-manager/src/engine/mod.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/engine/mod.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/engine/mod.rs
+@@ -14,6 +14,9 @@
+ mod store;
+ mod text;
+ mod tool_pairs;
++
++#[cfg(test)]
++mod audit_tests;
+ 
+ pub use dto::{BatchError, SearchHit, TokenizerSpec, VersionInfo};
+ pub use session::SESSION_FORMAT;
+@@ -60,8 +63,8 @@
+         Self::with_repo(policy, MemoryRepository::new())
+     }
+ 
+-    /// Like [`new`](Self::new), and every content change is also recorded in a durable,
+-    /// tamper-evident audit file. If the file cannot be written, the change is refused.
++    /// Like [`new`](Self::new), with content changes recorded in an integrity-checked
++    /// durable audit file before publication. Requires a local Unix filesystem.
+     pub fn with_audit_file(policy: Policy, path: impl AsRef<Path>) -> Result<Self, Error> {
+         let store = context_audit::AuditStore::open(path)
+             .map_err(|_| Error::Storage("could not open the audit file"))?;
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/engine/store.rs b/nutcracker-engine-src/crates/application/context-manager/src/engine/store.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/engine/store.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/engine/store.rs
+@@ -22,6 +22,7 @@
+ 
+ fn map_repo(e: RepoError) -> Error {
+     match e {
++        RepoError::AuditUncertain => Error::AuditUncertain,
+         RepoError::AuditUnavailable | RepoError::AuditRejected => Error::AuditUnavailable,
+         RepoError::Integrity => Error::Integrity,
+         RepoError::Conflict => Error::Storage("revision conflict"),
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/error.rs b/nutcracker-engine-src/crates/application/context-manager/src/error.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/error.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/error.rs
+@@ -31,6 +31,8 @@
+     Integrity,
+     #[error("durable audit is unavailable, so the change was not applied")]
+     AuditUnavailable,
++    #[error("the change was not applied, but the audit file may already record it; save the session, close this engine and reopen the audit store for reconciliation")]
++    AuditUncertain,
+     #[error("storage error ({0})")]
+     Storage(&'static str),
+     #[error("could not read the saved session: {0}")]
+@@ -51,6 +53,7 @@
+             Self::AlreadyCovered(_) => "ALREADY_COVERED",
+             Self::Integrity => "INTEGRITY",
+             Self::AuditUnavailable => "AUDIT_UNAVAILABLE",
++            Self::AuditUncertain => "AUDIT_UNCERTAIN",
+             Self::Storage(_) => "STORAGE",
+             Self::BadSession(_) => "BAD_SESSION",
+         }
+diff --git a/nutcracker-engine-src/crates/application/context-manager/tests/manager.rs b/nutcracker-engine-src/crates/application/context-manager/tests/manager.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/tests/manager.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/tests/manager.rs
+@@ -676,6 +676,7 @@
+     assert!(!text.contains("TOPSECRETCONTENT"));
+ }
+ 
++#[cfg(unix)]
+ #[test]
+ fn cm_035_durable_audit_records_content_changes() {
+     let dir = std::env::temp_dir().join(format!("cm035-{}", std::process::id()));
+@@ -688,6 +689,26 @@
+     assert!(ContextManager::with_audit_file(pol(100), &path).is_err());
+     drop(m);
+     let _ = std::fs::remove_dir_all(dir);
++}
++
++#[cfg(unix)]
++#[test]
++fn cm_audit_02_new_engine_on_an_existing_audit_file_never_replays_or_conflicts() {
++    let dir = std::env::temp_dir().join(format!("cm-audit-reopen-{}", std::process::id()));
++    let path = dir.join("audit.json");
++    for (index, content) in ["same", "same", "different"].into_iter().enumerate() {
++        let mut engine = ContextManager::with_audit_file(pol(100), &path).unwrap();
++        let id = engine.add(msg(Role::User, content, 5)).unwrap();
++        assert_eq!(engine.restore(id).unwrap(), content);
++        drop(engine);
++        assert_eq!(
++            context_audit::AuditStore::open(&path)
++                .unwrap()
++                .audit_count(),
++            index + 1
++        );
++    }
++    std::fs::remove_dir_all(dir).unwrap();
+ }
+ 
+ #[test]
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/src/error.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/src/error.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-audit/src/error.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/src/error.rs
+@@ -12,6 +12,8 @@
+     Corrupt,
+     #[error("audit storage unavailable")]
+     Storage,
++    #[error("audit commit outcome unknown; reopen the store")]
++    Uncertain,
+     #[error("audit store is owned by another handle or process")]
+     Locked,
+ }
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/src/lib.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/src/lib.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-audit/src/lib.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/src/lib.rs
+@@ -1,4 +1,6 @@
+-//! Local persistent audit/outbox store.
++//! Local persistent audit/outbox store for Unix filesystems.
++//! After an uncertain commit, reads show the last confirmed snapshot and mutations
++//! require all handles to close and the file to be reopened.
+ //!
+ //! * One exclusive owner per file. The full filename plus `.ctxlock` names its exclusive
+ //!   lock. A shared legacy `.lock` lock excludes older writers using the same legacy path.
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/src/sink.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/src/sink.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-audit/src/sink.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/src/sink.rs
+@@ -12,11 +12,15 @@
+             principal_id: r.principal_id.clone(),
+             subject_id: r.subject_id.clone(),
+         };
+-        AuditStore::append(self, event, &r.idempotency_key, &r.request_digest)
+-            .map(|_| ())
++        let receipt = AuditStore::append(self, event, &r.idempotency_key, &r.request_digest)
+             .map_err(|e| match e {
+                 AuditError::Invalid | AuditError::Conflict => AuditSinkError::Rejected,
++                AuditError::Uncertain => AuditSinkError::Uncertain,
+                 _ => AuditSinkError::Unavailable,
+-            })
++            })?;
++        if !self.event_matches(&r.tenant_id, &receipt.event_id, &r.subject_id, &r.kind) {
++            return Err(AuditSinkError::Rejected);
++        }
++        Ok(())
+     }
+ }
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/mod.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/mod.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/mod.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/mod.rs
+@@ -13,6 +13,8 @@
+ };
+ 
+ mod outbox;
++#[cfg(all(test, unix))]
++mod tests;
+ 
+ fn field_ok(v: &str) -> bool {
+     !v.trim().is_empty() && v.len() <= 256 && !v.chars().any(char::is_control)
+@@ -77,9 +79,16 @@
+     }
+ }
+ 
++struct State {
++    snapshot: Snapshot,
++    poisoned: bool,
++}
++
+ struct Owned {
+     path: PathBuf,
+-    inner: Mutex<Snapshot>,
++    inner: Mutex<State>,
++    #[cfg(test)]
++    fail_next_dir_sync: std::sync::atomic::AtomicBool,
+     // Held for the lifetime of the store; the OS releases the lock when it drops.
+     _lock: File,
+     _legacy_lock: File,
+@@ -90,7 +99,12 @@
+     shared: Arc<Owned>,
+ }
+ impl AuditStore {
++    /// Opens and reconciles the snapshot on a local Unix filesystem.
++    /// Other platforms return `AuditError::Storage` before creating any files.
+     pub fn open(path: impl AsRef<Path>) -> Result<Self, AuditError> {
++        if !cfg!(unix) {
++            return Err(AuditError::Storage);
++        }
+         let path = resolve_path(path.as_ref())?;
+         let lock = open_lock(&side_path(&path, ".ctxlock"), false)?;
+         // Older versions lock this name exclusively. Siblings can share it.
+@@ -101,10 +115,18 @@
+             Err(err) if err.kind() == io::ErrorKind::NotFound => Snapshot::default(),
+             Err(_) => return Err(AuditError::Storage),
+         };
++        Self::open_parent(&path)?
++            .sync_all()
++            .map_err(|_| AuditError::Storage)?;
+         Ok(Self {
+             shared: Arc::new(Owned {
+                 path,
+-                inner: Mutex::new(snapshot),
++                inner: Mutex::new(State {
++                    snapshot,
++                    poisoned: false,
++                }),
++                #[cfg(test)]
++                fail_next_dir_sync: std::sync::atomic::AtomicBool::new(false),
+                 _lock: lock,
+                 _legacy_lock: legacy_lock,
+             }),
+@@ -116,17 +138,25 @@
+         f: impl FnOnce(&mut Snapshot) -> Result<T, AuditError>,
+     ) -> Result<T, AuditError> {
+         let mut guard = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+-        let mut next = guard.clone();
++        if guard.poisoned {
++            return Err(AuditError::Uncertain);
++        }
++        let mut next = guard.snapshot.clone();
+         let result = f(&mut next)?;
+-        self.persist(&next)?; // a failed write leaves the in-memory state untouched
+-        *guard = next;
++        self.persist(&next, &mut guard.poisoned)?;
++        guard.snapshot = next;
++        guard.poisoned = false;
+         Ok(result)
+     }
+ 
+-    fn persist(&self, next: &Snapshot) -> Result<(), AuditError> {
++    fn open_parent(path: &Path) -> Result<File, AuditError> {
++        File::open(path.parent().ok_or(AuditError::Storage)?).map_err(|_| AuditError::Storage)
++    }
++
++    fn persist(&self, next: &Snapshot, poisoned: &mut bool) -> Result<(), AuditError> {
+         let path = &self.shared.path;
+-        let parent = path.parent().ok_or(AuditError::Storage)?;
+         let bytes = encode(next)?;
++        let directory = Self::open_parent(path)?;
+         // We hold the exclusive file lock, so a leftover temp file is ours from a crash.
+         let tmp = side_path(path, ".ctxtmp");
+         match fs::remove_file(&tmp) {
+@@ -139,20 +169,39 @@
+             .create_new(true)
+             .open(&tmp)
+             .map_err(|_| AuditError::Storage)?;
+-        let result = (|| {
+-            file.write_all(&bytes).map_err(|_| AuditError::Storage)?;
+-            file.sync_all().map_err(|_| AuditError::Storage)?;
+-            drop(file);
+-            fs::rename(&tmp, path).map_err(|_| AuditError::Storage)?;
+-            File::open(parent)
+-                .and_then(|d| d.sync_all())
+-                .map_err(|_| AuditError::Storage)?;
+-            Ok(())
+-        })();
+-        if result.is_err() {
++        let write = file.write_all(&bytes).and_then(|()| file.sync_all());
++        drop(file);
++        if write.is_err() {
+             let _ = fs::remove_file(&tmp);
+-        }
+-        result
++            return Err(AuditError::Storage);
++        }
++
++        // Keep the last confirmed snapshot and block further writes until reconciliation.
++        *poisoned = true;
++        if fs::rename(&tmp, path).is_err() {
++            *poisoned = false;
++            let _ = fs::remove_file(&tmp);
++            return Err(AuditError::Storage);
++        }
++        #[cfg(test)]
++        if self
++            .shared
++            .fail_next_dir_sync
++            .swap(false, std::sync::atomic::Ordering::Relaxed)
++        {
++            return Err(AuditError::Uncertain);
++        }
++        directory.sync_all().map_err(|_| AuditError::Uncertain)
++    }
++
++    /// Whether this handle and its clones require reopening before any further mutation.
++    /// Reads continue to reflect the last confirmed snapshot until then.
++    pub fn needs_reopen(&self) -> bool {
++        self.shared
++            .inner
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .poisoned
+     }
+ 
+     /// Appends an audit event and its outbox entry atomically.
+@@ -165,23 +214,23 @@
+         key: &str,
+         digest: &str,
+     ) -> Result<AppendReceipt, AuditError> {
+-        let optional_ok = |v: &str| v.len() <= 256 && !v.chars().any(char::is_control);
+-        if ![
+-            event.event_id.as_str(),
+-            event.tenant_id.as_str(),
+-            event.kind.as_str(),
+-            event.correlation_id.as_str(),
+-            key,
+-            digest,
+-        ]
+-        .iter()
+-        .all(|v| field_ok(v))
+-            || !optional_ok(&event.principal_id)
+-            || !optional_ok(&event.subject_id)
+-        {
+-            return Err(AuditError::Invalid);
+-        }
+         self.change(|s| {
++            let optional_ok = |v: &str| v.len() <= 256 && !v.chars().any(char::is_control);
++            if ![
++                event.event_id.as_str(),
++                event.tenant_id.as_str(),
++                event.kind.as_str(),
++                event.correlation_id.as_str(),
++                key,
++                digest,
++            ]
++            .iter()
++            .all(|v| field_ok(v))
++                || !optional_ok(&event.principal_id)
++                || !optional_ok(&event.subject_id)
++            {
++                return Err(AuditError::Invalid);
++            }
+             let tenant = event.tenant_id.clone();
+             let scoped_key = composite(&event.principal_id, key);
+             let mut storage_key = key.to_owned();
+@@ -269,7 +318,20 @@
+                 .collect()
+         })
+     }
++    pub(crate) fn event_matches(&self, tenant: &str, id: &str, subject: &str, kind: &str) -> bool {
++        self.with(|s| {
++            s.audit
++                .get(&composite(tenant, id))
++                .is_some_and(|event| event.subject_id == subject && event.kind == kind)
++        })
++    }
++
+     fn with<T>(&self, f: impl FnOnce(&Snapshot) -> T) -> T {
+-        f(&self.shared.inner.lock().unwrap_or_else(|e| e.into_inner()))
+-    }
+-}
++        f(&self
++            .shared
++            .inner
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .snapshot)
++    }
++}
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/outbox.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/outbox.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/outbox.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/outbox.rs
+@@ -12,11 +12,11 @@
+         duration_ms: i64,
+         max_attempts: u32,
+     ) -> Result<Vec<Delivery>, AuditError> {
+-        if duration_ms <= 0 || max_attempts == 0 {
+-            return Err(AuditError::Invalid);
+-        }
+-        let until = now_ms.checked_add(duration_ms).ok_or(AuditError::Invalid)?;
+         self.change(|s| {
++            if duration_ms <= 0 || max_attempts == 0 {
++                return Err(AuditError::Invalid);
++            }
++            let until = now_ms.checked_add(duration_ms).ok_or(AuditError::Invalid)?;
+             let mut result = Vec::new();
+             for d in s.outbox.values_mut() {
+                 if d.state == DeliveryState::Pending
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/tests.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/tests.rs
+new file mode 100644
+--- /dev/null
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/src/store/tests.rs
+@@ -0,0 +1,128 @@
++use super::*;
++use std::sync::atomic::{AtomicU64, Ordering};
++
++fn store() -> (AuditStore, PathBuf) {
++    static NEXT: AtomicU64 = AtomicU64::new(0);
++    let path = std::env::temp_dir()
++        .join(format!("audit-uncertain-{}", std::process::id()))
++        .join(format!("{}.json", NEXT.fetch_add(1, Ordering::Relaxed)));
++    (AuditStore::open(&path).unwrap(), path)
++}
++
++fn event(id: &str) -> AuditEvent {
++    AuditEvent {
++        event_id: id.into(),
++        tenant_id: "tenant".into(),
++        kind: "context.create".into(),
++        correlation_id: "trace".into(),
++        occurred_at_ms: 1,
++        principal_id: "alice".into(),
++        subject_id: "subject".into(),
++    }
++}
++
++fn fail_next_sync(store: &AuditStore) {
++    store
++        .shared
++        .fail_next_dir_sync
++        .store(true, Ordering::Relaxed);
++}
++
++fn uncertain_append(store: &AuditStore) {
++    fail_next_sync(store);
++    assert_eq!(
++        store.append(event("first"), "key", "digest"),
++        Err(AuditError::Uncertain)
++    );
++}
++
++#[test]
++fn c01_dir_sync_failure_is_uncertain_and_poisons() {
++    let (store, path) = store();
++    assert!(!store.needs_reopen());
++    uncertain_append(&store);
++    assert!(store.needs_reopen());
++    assert_eq!(store.audit_count(), 0);
++    assert!(store.events_for_tenant("tenant").is_empty());
++    assert_eq!(decode(&fs::read(path).unwrap()).unwrap().audit.len(), 1);
++}
++
++#[test]
++fn c02_poisoned_store_never_overwrites_the_uncertain_record() {
++    let (store, path) = store();
++    uncertain_append(&store);
++    let bytes = fs::read(&path).unwrap();
++    assert_eq!(store.append(event(""), "", ""), Err(AuditError::Uncertain));
++    assert_eq!(store.lease(0, 0, 0).unwrap_err(), AuditError::Uncertain);
++    assert_eq!(store.ack("tenant", "first", 1), Err(AuditError::Uncertain));
++    assert_eq!(store.fail("tenant", "first", 1), Err(AuditError::Uncertain));
++    assert_eq!(
++        store.requeue_dead_letter("tenant", "first"),
++        Err(AuditError::Uncertain)
++    );
++    assert_eq!(fs::read(path).unwrap(), bytes);
++}
++
++#[test]
++fn c03_poisoned_retry_never_replays_or_conflicts() {
++    let (store, _) = store();
++    uncertain_append(&store);
++    for digest in ["digest", "different"] {
++        assert_eq!(
++            store.append(event("second"), "key", digest),
++            Err(AuditError::Uncertain)
++        );
++    }
++}
++
++#[test]
++fn c04_reopen_reconciles_from_disk() {
++    let (store, path) = store();
++    uncertain_append(&store);
++    drop(store);
++    let reopened = AuditStore::open(path).unwrap();
++    assert!(!reopened.needs_reopen());
++    assert_eq!(reopened.audit_count(), 1);
++    assert_eq!(
++        reopened
++            .append(event("second"), "key", "digest")
++            .unwrap()
++            .event_id,
++        "first"
++    );
++    assert_eq!(
++        reopened.append(event("second"), "key", "different"),
++        Err(AuditError::Conflict)
++    );
++}
++
++#[test]
++fn c05_clones_share_poison_and_keep_the_lock() {
++    let (store, path) = store();
++    let clone = store.clone();
++    uncertain_append(&store);
++    drop(store);
++    assert!(clone.needs_reopen());
++    assert!(matches!(AuditStore::open(&path), Err(AuditError::Locked)));
++    drop(clone);
++    assert!(AuditStore::open(path).is_ok());
++}
++
++#[test]
++fn c06_uncertain_lease_is_redelivered_after_reopen() {
++    let (store, path) = store();
++    store.append(event("first"), "key", "digest").unwrap();
++    fail_next_sync(&store);
++    assert_eq!(store.lease(0, 10, 3).unwrap_err(), AuditError::Uncertain);
++    assert_eq!(
++        store.status("tenant", "first"),
++        Some(DeliveryState::Pending)
++    );
++    drop(store);
++    let reopened = AuditStore::open(path).unwrap();
++    assert!(reopened.lease(9, 10, 3).unwrap().is_empty());
++    let deliveries = reopened.lease(10, 10, 3).unwrap();
++    assert_eq!(deliveries.len(), 1);
++    assert_eq!(deliveries[0].event.event_id, "first");
++    assert_eq!(deliveries[0].attempts, 2);
++}
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/tests/audit_contract.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/tests/audit_contract.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-audit/tests/audit_contract.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/tests/audit_contract.rs
+@@ -1,3 +1,5 @@
++#![cfg(unix)]
++
+ use context_audit::{AuditError, AuditEvent, AuditStore, DeliveryState};
+ use std::path::PathBuf;
+ fn store() -> (AuditStore, PathBuf) {
+@@ -297,16 +299,29 @@
+     t: TenantId,
+     key: &str,
+ ) -> Result<ContextItemId, RepoError> {
++    let id = ContextItemId::new();
++    create_item_with_digest(repo, actor, t, id, key, "digest")?;
++    Ok(id)
++}
++
++fn create_item_with_digest(
++    repo: &MemoryRepository,
++    actor: &Actor,
++    t: TenantId,
++    id: ContextItemId,
++    key: &str,
++    digest: &str,
++) -> Result<(), RepoError> {
+     let scope = ContextScope::try_new(t, "app", "s", "ns", None).unwrap();
+-    let (id, v) = (ContextItemId::new(), ContextVersionId::new());
++    let v = ContextVersionId::new();
+     let mut tx = repo.begin(actor)?;
+     tx.insert_item(ContextItem::try_new(id, scope, "text").unwrap())?;
+     tx.insert_version(ContextVersion::try_new(v, id, 1, None, b"hello".to_vec()).unwrap())?;
+     tx.compare_and_swap_head(id, None, ContextHead::try_new(id, v, 1).unwrap())?;
+     tx.append_audit_event(ContextEvent::new(ContextEventId::new(), id, "create"))?;
+-    tx.reserve_idempotency_key(key, "digest")?;
++    tx.reserve_idempotency_key(key, digest)?;
+     tx.commit()?;
+-    Ok(id)
++    Ok(())
+ }
+ 
+ #[test]
+@@ -654,3 +669,53 @@
+             .any(|event| { event.principal_id == principal && event.subject_id == subject }));
+     }
+ }
++
++#[test]
++fn m5b4_020_sink_refuses_a_replay_naming_another_subject() {
++    let (store, path) = isolated_store();
++    let tenant = TenantId::new();
++    let alice = user(tenant, "alice");
++    let repo = MemoryRepository::new().with_audit_sink(Arc::new(store));
++    let original = create_item(&repo, &alice, tenant, "key").unwrap();
++    drop(repo);
++
++    let reopened = AuditStore::open(path).unwrap();
++    let rebuilt = MemoryRepository::new().with_audit_sink(Arc::new(reopened.clone()));
++    for digest in ["digest", "different"] {
++        let id = ContextItemId::new();
++        assert_eq!(
++            create_item_with_digest(&rebuilt, &alice, tenant, id, "key", digest),
++            Err(RepoError::AuditRejected)
++        );
++        assert!(rebuilt.read_current(&alice, id).unwrap().is_none());
++    }
++    assert_eq!(rebuilt.audit_count(), 0);
++    let events = reopened.events_for_tenant(&tenant.to_string());
++    assert_eq!(events.len(), 1);
++    assert_eq!(events[0].subject_id, original.to_string());
++}
++
++#[test]
++fn m5b4_021_unreadable_directory_fails_before_the_rename() {
++    use std::{fs, os::unix::fs::PermissionsExt};
++
++    let (store, path) = isolated_store();
++    store.append(event("a"), "a", "digest").unwrap();
++    let before = fs::read(&path).unwrap();
++    let dir = path.parent().unwrap();
++    let original = fs::metadata(dir).unwrap().permissions();
++    fs::set_permissions(dir, fs::Permissions::from_mode(0o300)).unwrap();
++    let blocked = fs::File::open(dir).is_err();
++    let outcome = blocked.then(|| store.append(event("b"), "b", "digest"));
++    fs::set_permissions(dir, original).unwrap();
++    if !blocked {
++        eprintln!("skipping permission failure case: process can still open the directory");
++        return;
++    }
++
++    assert_eq!(outcome, Some(Err(AuditError::Storage)));
++    assert!(!store.needs_reopen());
++    assert_eq!(fs::read(path).unwrap(), before);
++    store.append(event("b"), "b", "digest").unwrap();
++    assert_eq!(store.audit_count(), 2);
++}
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-audit/tests/relative_path.rs b/nutcracker-engine-src/crates/infrastructure/context-audit/tests/relative_path.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-audit/tests/relative_path.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-audit/tests/relative_path.rs
+@@ -1,3 +1,5 @@
++#![cfg(unix)]
++
+ use context_audit::{AuditEvent, AuditStore};
+ use std::{env, fs};
+ 
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-memory/src/repository/transaction/mod.rs b/nutcracker-engine-src/crates/infrastructure/context-memory/src/repository/transaction/mod.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-memory/src/repository/transaction/mod.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-memory/src/repository/transaction/mod.rs
+@@ -188,6 +188,7 @@
+             sink.append(&record).map_err(|e| match e {
+                 AuditSinkError::Rejected => RepoError::AuditRejected,
+                 AuditSinkError::Unavailable => RepoError::AuditUnavailable,
++                AuditSinkError::Uncertain => RepoError::AuditUncertain,
+             })?;
+         }
+ 
+diff --git a/nutcracker-engine-src/crates/infrastructure/context-memory/tests/transaction_contract.rs b/nutcracker-engine-src/crates/infrastructure/context-memory/tests/transaction_contract.rs
+--- a/nutcracker-engine-src/crates/infrastructure/context-memory/tests/transaction_contract.rs
++++ b/nutcracker-engine-src/crates/infrastructure/context-memory/tests/transaction_contract.rs
+@@ -369,6 +369,32 @@
+ }
+ 
+ #[test]
++fn m5b4_022_uncertain_sink_publishes_nothing() {
++    #[derive(Default)]
++    struct UncertainSink(Mutex<Option<DurableAuditRecord>>);
++    impl AuditSink for UncertainSink {
++        fn append(&self, record: &DurableAuditRecord) -> Result<(), AuditSinkError> {
++            *self.0.lock().unwrap() = Some(record.clone());
++            Err(AuditSinkError::Uncertain)
++        }
++    }
++
++    let sink = Arc::new(UncertainSink::default());
++    let repo = MemoryRepository::new().with_audit_sink(sink.clone());
++    let tenant = TenantId::new();
++    let actor = user(tenant, "alice");
++    let scope = ContextScope::try_new(tenant, "app", "s", "ns", None).unwrap();
++    assert_eq!(
++        create(&repo, &actor, scope, "key"),
++        Err(RepoError::AuditUncertain)
++    );
++    assert_eq!(repo.audit_count(), 0);
++    let subject = sink.0.lock().unwrap().as_ref().unwrap().subject_id.clone();
++    let id = subject.parse::<ContextItemId>().unwrap();
++    assert!(repo.read_current(&actor, id).unwrap().is_none());
++}
++
++#[test]
+ fn m2_017_durable_audit_record_contents_and_replay_does_not_reaudit() {
+     let sink = Arc::new(RecordingSink::default());
+     let clock = Arc::new(ManualClock::new(7));
+diff --git a/nutcracker-engine-src/docs/contracts/security.md b/nutcracker-engine-src/docs/contracts/security.md
+--- a/nutcracker-engine-src/docs/contracts/security.md
++++ b/nutcracker-engine-src/docs/contracts/security.md
+@@ -18,6 +18,20 @@
+   `HandoffReceipt` cannot be constructed or widened by callers.
+ * **Planner input:** `plan_authorized` accepts only candidates derived from an `AuthorizedVersion`.
+ * **Mandatory audit:** with an `AuditSink`, a commit fails closed if the durable append fails.
++  File-backed audit requires a local Unix filesystem. Audited construction on other targets
++  fails before creating any audit files. Unaudited operation is available on those targets.
++* **Uncertain audit commits.** A directory sync failure after replacement returns
++  `AUDIT_UNCERTAIN` (`AuditUncertainError` in Python). The context change is not published.
++  All clones block audit mutations and serve reads from the last confirmed snapshot.
++  Save the session if needed, close all owners and reopen the audit store to reconcile from
++  the snapshot on disk. A successful reopen after an actual I/O error cannot prove
++  power-loss durability. Check the underlying storage. Session loading currently does
++  not reattach file-backed audit.
++* **Audit delivery.** A record captures the intent recorded before publication. An uncertain
++  operation or a crash may leave such a record for a change that never published.
++  These records remain eligible for delivery. Uncertain leases or acknowledgements can
++  lead to redelivery after reopening and lease expiry. Consumers must deduplicate
++  by `(tenant_id, event_id)`.
+ * **Telemetry fields** are identifiers only; errors never contain content.
+ 
+ ## Known gaps (do not claim otherwise)
+diff --git a/nutcracker-engine-src/python/nutcracker_ai/__init__.py b/nutcracker-engine-src/python/nutcracker_ai/__init__.py
+--- a/nutcracker-engine-src/python/nutcracker_ai/__init__.py
++++ b/nutcracker-engine-src/python/nutcracker_ai/__init__.py
+@@ -26,6 +26,7 @@
+ from .errors import (
+     AlreadyCoveredError,
+     AuditUnavailableError,
++    AuditUncertainError,
+     BadSessionError,
+     BudgetExceededError,
+     DuplicateToolCallIdError,
+@@ -52,7 +53,7 @@
+     "ViewItem", "SearchHit", "Excluded", "Report", "Entry", "Version", "CheckResult", "estimate_tokens", "counters",
+     "profiles", "providers", "signals", "summarizers", "NutCrackerError", "UnknownEntryError",
+     "InvalidEntryError", "InvalidPolicyError", "UntrustedInstructionError", "DuplicateToolCallIdError",
+-    "AlreadyCoveredError", "BudgetExceededError", "IntegrityError", "AuditUnavailableError", "StorageError",
++    "AlreadyCoveredError", "BudgetExceededError", "IntegrityError", "AuditUnavailableError", "AuditUncertainError", "StorageError",
+     "BadSessionError", "StaleViewError", "UnsupportedConversationError", "RequiredFactMissingError",
+     "Alert", "Diagnosis", "Finding", "diagnostics", "__version__",
+ ]
+diff --git a/nutcracker-engine-src/python/nutcracker_ai/engine.py b/nutcracker-engine-src/python/nutcracker_ai/engine.py
+--- a/nutcracker-engine-src/python/nutcracker_ai/engine.py
++++ b/nutcracker-engine-src/python/nutcracker_ai/engine.py
+@@ -91,7 +91,7 @@
+             tokenizer: ``"auto"`` (the profile's: exact for OpenAI models, an over-counting approximation for
+                 others, flagged ``estimate_only``), an encoding/model name such as ``"o200k_base"`` (treated
+                 as exact; use ``tokenizer_scale`` to over-count), or ``None`` (rough 4-characters-per-token).
+-            audit_path: optional file; every content change is also written to a tamper-evident audit log.
++            audit_path: optional audit file (local Unix filesystem only); content changes are recorded before publication.
+             policy: pass a full ``Policy`` instead of the individual arguments above.
+             fixed_overhead_tokens: tokens your request carries OUTSIDE the history, which the engine cannot see:
+                 tool/function schemas, extra system text, images. Subtracted from the budget. Better: pass
+@@ -216,7 +216,9 @@
+         counted in parallel inside Rust. A malformed entry (bad role, kind, field) is reported before anything is
+         added. A rule violation found while adding (for example a pinned document) stops there and is NOT rolled
+         back: the raised error carries ``.committed`` (ids already stored, in order) and ``.failed_index``, so a
+-        retry can resume with ``entries[err.failed_index + 1:]`` (after fixing or dropping the bad one), and
++        retry can resume with ``entries[err.failed_index + 1:]`` after dropping a rejected entry.
++        For ``AuditUncertainError``, the failed entry was not added. After reconciling the audit store
++        and resuming with auditing enabled, retry from ``entries[err.failed_index:]``.
+         :func:`~nutcracker_ai.diagnostics.partial_batch_alert` makes an alert out of it.
+         """
+         rows = [dict(e) for e in entries]
+diff --git a/nutcracker-engine-src/python/nutcracker_ai/errors.py b/nutcracker-engine-src/python/nutcracker_ai/errors.py
+--- a/nutcracker-engine-src/python/nutcracker_ai/errors.py
++++ b/nutcracker-engine-src/python/nutcracker_ai/errors.py
+@@ -59,6 +59,10 @@
+     """The audit file could not be written, so the change was refused."""
+ 
+ 
++class AuditUncertainError(AuditUnavailableError):
++    """The audit file may contain the attempted change and needs reconciliation."""
++
++
+ class StorageError(NutCrackerError):
+     """Internal storage failure or a limit was reached."""
+ 
+@@ -96,6 +100,7 @@
+     "BUDGET_EXCEEDED": BudgetExceededError,
+     "INTEGRITY": IntegrityError,
+     "AUDIT_UNAVAILABLE": AuditUnavailableError,
++    "AUDIT_UNCERTAIN": AuditUncertainError,
+     "STORAGE": StorageError,
+     "BAD_SESSION": BadSessionError,
+     "UNSUPPORTED_CONVERSATION": UnsupportedConversationError,
+diff --git a/nutcracker-engine-src/python/tests/test_engine.py b/nutcracker-engine-src/python/tests/test_engine.py
+--- a/nutcracker-engine-src/python/tests/test_engine.py
++++ b/nutcracker-engine-src/python/tests/test_engine.py
+@@ -231,6 +231,7 @@
+         ctx.policy = ck.Policy(max_input_tokens=10, reserved_output_tokens=10)
+ 
+ 
++@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
+ def test_audit_file_is_written_and_locked(tmp_path):
+     p = tmp_path / "audit" / "log.json"
+     ctx = engine(audit_path=p)
+@@ -238,6 +239,23 @@
+     assert p.exists()
+     with pytest.raises(ck.NutCrackerError):
+         engine(audit_path=p)
++
++
++@pytest.mark.skipif(os.name == "posix", reason="requires a non-Unix target")
++def test_audit_file_unsupported_platform_fails_closed(tmp_path):
++    path = tmp_path / "audit" / "log.json"
++    with pytest.raises(ck.StorageError):
++        engine(audit_path=path)
++    assert list(tmp_path.iterdir()) == []
++    assert engine().user("unaudited") == 1
++
++
++def test_audit_uncertain_error_is_an_audit_unavailable_error():
++    from nutcracker_ai.errors import translate
++
++    error = translate("AUDIT_UNCERTAIN", "audit file may record the attempted change")
++    assert isinstance(error, ck.AuditUncertainError)
++    assert isinstance(error, ck.AuditUnavailableError)
+ 
+ 
+ def test_history_has_no_content():

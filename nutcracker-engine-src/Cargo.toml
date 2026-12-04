@@ -1,3 +1,3 @@
 [workspace]
 resolver="2"
-members=["crates/context-domain","crates/context-application","crates/context-memory","crates/context-auth","crates/context-assembly","crates/context-ledger","crates/context-audit","crates/context-manager","crates/context-python"]
+members=["crates/domain/context-domain","crates/application/context-application","crates/infrastructure/context-memory","crates/application/context-auth","crates/application/context-assembly","crates/domain/context-planner","crates/domain/context-ledger","crates/infrastructure/context-audit","crates/application/context-manager","crates/interfaces/context-python"]

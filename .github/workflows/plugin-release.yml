@@ -9,7 +9,10 @@ permissions:
   contents: write   # create the GitHub Release
 
 jobs:
+  wheels:
+    uses: ./.github/workflows/plugin-wheels.yml
   release:
+    needs: wheels
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,14 +30,22 @@ jobs:
       - name: plugin tests
         working-directory: nutcracker-claude-code
         run: python -m pytest -q tests
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: plugin-wheels-*
+          path: release-wheels
+          merge-multiple: true
+      - name: replace development wheel with tested release wheels
+        run: |
+          python -c "from pathlib import Path; [p.unlink() for p in Path('nutcracker-claude-code/engine_patch').glob('*.whl')]"
+          cp release-wheels/*.whl nutcracker-claude-code/engine_patch/
       - name: package
         run: |
           VERSION="${GITHUB_REF_NAME#plugin-v}"
-          find nutcracker-claude-code \( -name __pycache__ -o -name .pytest_cache \) -prune -exec rm -rf {} +
-          zip -qr "nutcracker-claude-code-$VERSION.zip" nutcracker-claude-code
+          bash tools/package_plugin.sh "nutcracker-claude-code-$VERSION.zip"
           # release notes = this version's CHANGELOG section
           awk -v v="## $VERSION" 'index($0,v)==1{on=1;next} /^## /{if(on)exit} on' nutcracker-claude-code/CHANGELOG.md > notes.md
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
       - name: GitHub Release
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "$GITHUB_REF_NAME" "nutcracker-claude-code-$VERSION.zip" --title "Nutcracker plugin $VERSION" --notes-file notes.md
+        run: gh release create "$GITHUB_REF_NAME" "nutcracker-claude-code-$VERSION.zip" install.py nutcracker-claude-code/engine_patch/*.whl --title "Nutcracker plugin $VERSION" --notes-file notes.md

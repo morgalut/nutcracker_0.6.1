@@ -29,7 +29,7 @@ def main(argv):
         errors.append(f"extras variant version {extras_v} != plugin.json {plugin_v}")
     if not (PLUGIN / "CHANGELOG.md").read_text().count(f"## {plugin_v}"):
         errors.append(f"CHANGELOG.md has no '## {plugin_v}' section")
-    for f in ("nc_hook.py", "nc_store.py", "nc_mcp.py"):
+    for f in ("nc_hook.py", "nc_store.py", "nc_mcp.py", "nc_ledger.py", "nc_savings.py", "setup.py", "run.sh"):
         if (PLUGIN / "scripts" / f).read_bytes() != (PLUGIN / "extras/variant_with_agent/scripts" / f).read_bytes():
             errors.append(f"extras/variant_with_agent/scripts/{f} differs from scripts/{f}")
     for p in [PLUGIN / "hooks/hooks.json", PLUGIN / ".mcp.json"]:

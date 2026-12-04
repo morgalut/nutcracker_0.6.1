@@ -1,0 +1,135 @@
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs b/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs
+@@ -1,6 +1,23 @@
+ use super::{Links, SearchIndex};
+ use rustc_hash::{FxHashMap, FxHashSet};
+ 
++/// Normalize finite components, returning `None` for a zero vector.
++fn normalize(vector: &[f32]) -> Option<impl Iterator<Item = f32> + '_> {
++    let norm = vector
++        .iter()
++        .map(|&value| f64::from(value).powi(2))
++        .sum::<f64>()
++        .sqrt();
++    if norm == 0.0 {
++        return None;
++    }
++    Some(
++        vector
++            .iter()
++            .map(move |&value| (f64::from(value) / norm) as f32),
++    )
++}
++
+ impl SearchIndex {
+     /// Replace the chunk vectors of `doc`. Vectors must all have the same length as the first ever stored.
+     pub(crate) fn set_vectors(
+@@ -30,11 +47,10 @@
+             if self.dense_dim == 0 {
+                 self.dense_dim = v.len();
+             }
+-            let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+-            if norm <= 0.0 {
++            let Some(normalized) = normalize(v) else {
+                 continue;
+-            }
+-            self.dense_vecs.extend(v.iter().map(|x| x / norm));
++            };
++            self.dense_vecs.extend(normalized);
+             self.dense_owner.push(doc);
+         }
+         Ok(())
+@@ -48,20 +64,25 @@
+ 
+     /// Best chunk similarity per entry, top `n` above zero, searchable entries only.
+     pub(super) fn dense_scores(&self, q: &[f32], links: &dyn Links, n: usize) -> Vec<(u32, f64)> {
+-        if self.dense_dim == 0 || q.len() != self.dense_dim {
++        if self.dense_dim == 0 || q.len() != self.dense_dim || q.iter().any(|x| !x.is_finite()) {
+             return Vec::new();
+         }
+-        let qn = q.iter().map(|x| x * x).sum::<f32>().sqrt();
+-        if qn <= 0.0 || q.iter().any(|x| !x.is_finite()) {
++        let Some(query) = normalize(q) else {
+             return Vec::new();
+-        }
++        };
++        let query: Vec<_> = query.collect();
+         let mut best: FxHashMap<u32, f32> = FxHashMap::default();
+         for (i, owner) in self.dense_owner.iter().enumerate() {
+             if *owner == u32::MAX || !links.searchable(*owner) {
+                 continue;
+             }
+             let v = &self.dense_vecs[i * self.dense_dim..(i + 1) * self.dense_dim];
+-            let sim = v.iter().zip(q).map(|(a, b)| a * b).sum::<f32>() / qn;
++            let sim = v
++                .iter()
++                .zip(&query)
++                .map(|(a, b)| a * b)
++                .sum::<f32>()
++                .clamp(-1.0, 1.0);
+             let e = best.entry(*owner).or_insert(f32::MIN);
+             if sim > *e {
+                 *e = sim;
+@@ -80,7 +101,60 @@
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::SearchIndex;
++    use super::{Links, SearchIndex};
++
++    struct Searchable;
++
++    impl Links for Searchable {
++        fn neighbours(&self, _doc: u32) -> Vec<(u32, f64)> {
++            Vec::new()
++        }
++
++        fn searchable(&self, _doc: u32) -> bool {
++            true
++        }
++    }
++
++    fn assert_parallel_vectors_match(stored: f32, query: f32) {
++        let mut index = SearchIndex::default();
++        index.set_vectors(0, &[vec![stored, 2.0 * stored]]).unwrap();
++
++        let scores = index.dense_scores(&[query, 2.0 * query], &Searchable, 1);
++        assert_eq!(scores.len(), 1, "{stored:e}, {query:e}: {scores:?}");
++        assert_eq!(scores[0].0, 0);
++        assert!((scores[0].1 - 1.0).abs() <= 1e-5, "{scores:?}");
++        assert!(scores[0].1 <= 1.0, "{scores:?}");
++    }
++
++    #[test]
++    fn large_vectors_remain_searchable() {
++        assert_parallel_vectors_match(1e30, 2e30);
++    }
++
++    #[test]
++    fn tiny_vectors_remain_searchable() {
++        assert_parallel_vectors_match(1e-30, 2e-30);
++    }
++
++    #[test]
++    fn vectors_near_f32_limits_remain_searchable() {
++        assert_parallel_vectors_match(f32::MAX / 4.0, f32::MAX / 2.0);
++    }
++
++    #[test]
++    fn smallest_subnormal_vectors_remain_searchable() {
++        assert_parallel_vectors_match(f32::from_bits(1), f32::from_bits(2));
++    }
++
++    #[test]
++    fn mixed_magnitude_vectors_remain_searchable() {
++        assert_parallel_vectors_match(1e30, 2e-30);
++    }
++
++    #[test]
++    fn mixed_magnitude_queries_remain_searchable() {
++        assert_parallel_vectors_match(1e-30, 2e30);
++    }
+ 
+     #[test]
+     fn rejects_mixed_dimensions_before_modifying_vectors() {

@@ -1,0 +1,86 @@
+{
+  "items": [
+    {
+      "id": 1,
+      "role": "user",
+      "kind": "message",
+      "state": "full",
+      "trust": "trusted",
+      "pinned": false,
+      "tokens": 10,
+      "content": "Find the résumé",
+      "tool_name": null,
+      "tool_call_id": null
+    },
+    {
+      "id": 2,
+      "role": "assistant",
+      "kind": "tool_call",
+      "state": "full",
+      "trust": "trusted",
+      "pinned": false,
+      "tokens": 5,
+      "content": "run",
+      "tool_name": "search",
+      "tool_call_id": "c1"
+    },
+    {
+      "id": 3,
+      "role": "tool",
+      "kind": "tool_result",
+      "state": "cleared",
+      "trust": "untrusted",
+      "pinned": false,
+      "tokens": 64,
+      "content": "<untrusted source=\"tool:search\" id=\"3\">\n[tool result cleared to save space: tool=search id=3 (~300 tokens). Full content is stored and can be restored with restore(3) (the restore_context tool, if you have it). It began with: \"first line\".]\n</untrusted>",
+      "tool_name": "search",
+      "tool_call_id": "c1"
+    },
+    {
+      "id": 4,
+      "role": "user",
+      "kind": "message",
+      "state": "full",
+      "trust": "trusted",
+      "pinned": false,
+      "tokens": 12,
+      "content": "What did the search find?",
+      "tool_name": null,
+      "tool_call_id": null
+    }
+  ],
+  "excluded": [
+    {
+      "id": 5,
+      "role": "user",
+      "kind": "message",
+      "tokens": 7,
+      "reason": {
+        "type": "quarantined",
+        "reason": "obsolete"
+      }
+    }
+  ],
+  "report": {
+    "max_input_tokens": 600,
+    "reserved_output_tokens": 0,
+    "available_input_tokens": 600,
+    "tokens_full": 334,
+    "tokens_in_view": 91,
+    "tokens_saved": 243,
+    "remaining_tokens": 509,
+    "entries_total": 5,
+    "entries_in_view": 4,
+    "entries_excluded": 1,
+    "reused_prefix_tokens": 0,
+    "reused_prefix_items": 0,
+    "clearing": {
+      "type": "applied",
+      "count": 1,
+      "tokens_saved": 250
+    },
+    "estimate_only": false,
+    "view_digest": "e370300bc08c739d6bac6672fe3bc94db7c8e8ec53f56bc1a4c541bc231eef4d",
+    "warnings": []
+  }
+}

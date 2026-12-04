@@ -1,7 +1,0 @@
-[package]
-name="context-memory"
-version="0.1.0"
-edition="2021"
-[dependencies]
-context-domain={path="../context-domain"}
-context-application={path="../context-application"}

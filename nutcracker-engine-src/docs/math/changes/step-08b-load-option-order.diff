@@ -1,0 +1,36 @@
+diff --git a/nutcracker-engine-src/python/nutcracker_ai/engine.py b/nutcracker-engine-src/python/nutcracker_ai/engine.py
+--- a/nutcracker-engine-src/python/nutcracker_ai/engine.py
++++ b/nutcracker-engine-src/python/nutcracker_ai/engine.py
+@@ -650,9 +650,10 @@
+         record the load and subsequent content changes. File-backed audit requires a
+         local Unix filesystem.
+         """
+-        loaded, policy = load_session(source, audit_path)
+-        self = cls(model=model, policy=policy, token_counter=token_counter, tokenizer=tokenizer, embedder=embedder)
+-        self._core = loaded
++        # Validate the options before load_session() records the load and locks the audit file.
++        # The loaded core replaces this placeholder engine and brings the saved policy.
++        self = cls(model=model, policy=Policy(), token_counter=token_counter, tokenizer=tokenizer, embedder=embedder)
++        self._core, _ = load_session(source, audit_path)
+         return self
+ 
+     def __repr__(self) -> str:
+diff --git a/nutcracker-engine-src/python/tests/test_engine.py b/nutcracker-engine-src/python/tests/test_engine.py
+--- a/nutcracker-engine-src/python/tests/test_engine.py
++++ b/nutcracker-engine-src/python/tests/test_engine.py
+@@ -373,6 +373,15 @@
+ 
+ 
+ @pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
++@pytest.mark.parametrize("bad_option", [{"model": "no-such-model"}, {"tokenizer": "no-such-tokenizer"}])
++def test_load_with_bad_option_never_touches_the_audit_file(tmp_path, bad_option):
++    data = engine().save()
++    with pytest.raises(ck.NutCrackerError):
++        NutCracker.load(data, audit_path=tmp_path / "audit.json", **bad_option)
++    assert list(tmp_path.iterdir()) == []
++
++
++@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
+ def test_close_audit_allows_reload_while_a_view_is_alive(tmp_path):
+     path = tmp_path / "audit.json"
+     ctx = engine(audit_path=path)

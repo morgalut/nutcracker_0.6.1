@@ -1,4 +1,4 @@
-# Nutcracker for Claude Code — v0.7.0
+# Nutcracker for Claude Code — v0.8.0
 
 A Claude Code plugin and test bench built on the Nutcracker context engine. It keeps large command output
 out of Claude's context, routes routine requests to a cheaper model, and comes with an A/B harness that
@@ -36,13 +36,18 @@ Each API call costs about $0.008 on Sonnet, so **the number of turns is the mult
 ## What's in the box
 
 ```
-.claude-plugin/plugin.json   plugin manifest (v0.7.0)
+.claude-plugin/plugin.json   plugin manifest (v0.8.0)
 hooks/hooks.json             PreToolUse (Bash wrapper), PostToolUse (other tools), SessionStart (cleanup)
 .mcp.json                    stdio MCP server: grep_context / restore_context / search_context
 commands/quick.md            /nutcracker:quick — run a routine request on Haiku
 commands/setup.md            /nutcracker:setup — one-time engine install
+commands/doctor.md           /nutcracker:doctor — read-only engine and interpreter check
+commands/savings.md          /nutcracker:savings — retained output reductions and estimated USD value
 scripts/run.sh               picks the Python with the engine (NUTCRACKER_PYTHON, setup venv, python3)
 scripts/setup.py             installs the engine into ~/.nutcracker/venv
+scripts/nc_savings.py        standalone savings report; setup also installs ~/.nutcracker/savings.py
+scripts/nc_ledger.py         persistent size-only savings history, separate from stored output retention
+skills/guide/SKILL.md        Claude's guide to the plugin, commands, and troubleshooting
 scripts/nc_hook.py           the hooks: wrap Bash, gist large output, deltas for reruns, stats
 scripts/nc_store.py          session store on the Nutcracker engine, refs, locking, gist, delta
 scripts/nc_mcp.py            dependency-free MCP server (JSON-RPC over stdio)
@@ -51,11 +56,82 @@ ab/                          A/B harness for real Claude Code sessions + agent-l
   PREREG.md  PREREG_HAIKU.md  PREREG_V05.md   test plans fixed before data
 engine_patch/                engine change: "how it ended" placeholders (patch for 0.4.0 + built wheel)
 extras/                      investigator subagent + a plugin variant that loads it (measured: not useful)
-tests/                       45 tests (hook, MCP server, harness, checkers, budget guard)
+tests/                       hook, MCP, installer, savings-report, harness, checker, and budget tests
 ab_results/                  every report, results.jsonl and raw stream from every run
 ```
 
 ## Install
+
+### 1. Install prerequisites
+
+Install [Python](https://www.python.org/downloads/) 3.10 or newer, and the client(s) you intend to use:
+[Claude Code installation](https://code.claude.com/docs/en/setup) and/or
+[Codex CLI installation](https://developers.openai.com/codex/quickstart/). Sign in to the client normally.
+Nutcracker does not require its own API credentials. For Claude Code on Windows, install Git for Windows
+and make Git Bash's `sh` available on PATH. Open a new terminal after installing prerequisites.
+
+Check Python and your chosen clients:
+
+```text
+python --version
+claude --version
+codex --version
+```
+
+Only check clients you installed. Use `python3` on macOS/Linux or `py -3` on Windows if `python` is unavailable.
+Windows x64, macOS Intel/Apple Silicon, and glibc Linux x64/ARM64 have release wheels. Alpine/musl and Windows
+ARM64 are not currently release targets. No Rust compiler is needed on supported release targets.
+
+### 2. Run the installer for Claude Code and Codex
+
+After the repository is public and a new plugin release has completed, run in a terminal:
+
+```bash
+python -c "import urllib.request; exec(urllib.request.urlopen('https://raw.githubusercontent.com/morgalut/nutcracker_0.6.1/main/install.py').read())"
+```
+
+Use `python3` on macOS/Linux or `py -3` on Windows if `python` is unavailable. Requires Python 3.10+ and an
+installed Claude Code and/or Codex CLI. Claude Code's Windows hooks also require Git Bash (`sh` on PATH).
+This supports Windows x64, macOS Intel and Apple Silicon, and glibc Linux x64/ARM64. Setup installs prebuilt
+packages; users do not need Rust. Each plugin release builds and tests these five targets before publishing.
+
+The installer detects available clients, installs the engine in `~/.nutcracker/venv`, and configures them.
+Claude Code gets the plugin through a local `nutcracker-download` marketplace; Codex gets the `nutcracker`
+skill in `~/.agents/skills/nutcracker` and a stdio MCP server. Codex uses the skill's command wrapper for verbose
+commands, with its usual shell permissions. It does not automatically intercept unrelated tool calls.
+Restart the client(s), then ask Codex to use `$nutcracker` for verbose tests/builds, or let skill discovery select it.
+Rerun the installer to update. Downloads and the engine stay under `NUTCRACKER_HOME` (default `~/.nutcracker`).
+
+From a checkout, to select a client or test without publishing:
+
+```bash
+python install.py --source nutcracker-claude-code --client both
+# Or --client claude / --client codex. Default: auto-detect installed clients.
+```
+
+For a pinned public release, use `python install.py --version X.Y.Z`. The public installer downloads a release
+archive, so making the repository public alone is insufficient: the `plugin-vX.Y.Z` workflow must finish first.
+
+### 3. Restart and verify
+
+Restart Claude Code and/or Codex after the installer prints `Nutcracker installed for ...`.
+In Claude Code, `/mcp` should show the Nutcracker server. For Codex, run `codex mcp list` in the terminal;
+it should list `nutcracker`. Ask Codex to **use `$nutcracker` for a verbose build or test**. Claude Code's
+automatic hooks shorten eligible outputs. Small outputs do not generate savings records.
+Run `/nutcracker:doctor` for a read-only report of plugin version, interpreter selection, and engine importability.
+The MCP server also sends startup instructions explaining gists and retrieval tools; the `guide` skill answers
+questions about Nutcracker before any output has been shortened.
+
+Then follow [Show savings](#show-savings) below. An empty report is normal before any output is shortened.
+
+### Updating an existing installation
+
+Rerun the public installation command, or rerun `python install.py --source nutcracker-claude-code` from the
+repo root for a local installation. Restart the clients. Setup installs or refreshes both the engine and the
+standalone `~/.nutcracker/savings.py` report. Users who installed before the savings command existed must
+update first; a successful engine install alone cannot add commands to an older plugin copy.
+
+### Claude Code marketplace installation
 
 In Claude Code (terminal, desktop app or IDE):
 ```
@@ -68,19 +144,103 @@ it from then on; no environment variables needed. Until it is done, each session
 not to the model) and the plugin stays out of the way. Restart Claude Code after setup so the MCP tools load.
 Updates: `claude plugin marketplace update nutcracker`.
 
-Needs Python 3.10+. Setup installs `nutcracker-ai` from PyPI, or the wheel bundled in `engine_patch/` (Linux x86_64).
-Other platforms before the engine is on PyPI: build it from `nutcracker-engine-src` (`pip install maturin &&
-maturin build --release`) and `pip install` the wheel into `~/.nutcracker/venv`.
+For an existing marketplace installation, also run `claude plugin update nutcracker@nutcracker` in the
+terminal, then `/nutcracker:setup` in Claude Code and restart the client. The one-command installer instead
+uses `nutcracker-download`; rerunning it refreshes that installation automatically.
+On Windows, marketplace setup saves `NUTCRACKER_PYTHON` if unset; launch Claude Code from a new terminal to
+pick up that environment variable. The one-command install uses an absolute interpreter in its MCP configuration.
+
+Needs Python 3.10+. Setup tries bundled wheels, PyPI binary packages, then the matching plugin release's GitHub
+wheel assets. Release archives include all five platform packages; source checkouts include a Linux x64 wheel.
+`PIP_NO_INDEX=1` keeps setup offline and uses bundled wheels only. If the matching release has not been published
+yet, use a native wheel from CI or build from `nutcracker-engine-src` with Rust and maturin.
 
 From a local checkout instead: `claude --plugin-dir ./nutcracker-claude-code`. Use a specific interpreter with
 `export NUTCRACKER_PYTHON=/path/to/python` (it wins over the setup venv).
+
+### Troubleshooting installation
+
+| Symptom | Next step |
+|---|---|
+| `python` is not found | Use `python3` (macOS/Linux) or `py -3` (Windows); install Python if neither works. |
+| Requested client CLI is missing | Install it using the official guide above, sign in, and open a new terminal. |
+| `sh` is missing on Windows | Install Git for Windows and add Git Bash to PATH, then retry. |
+| No public release or no usable prebuilt engine | Publish the matching plugin release and wait for all five platform builds to pass; check network access to GitHub/PyPI. |
+| `PIP_NO_INDEX=1` and no compatible bundled wheel | Use a release archive with the native wheel, or unset the offline setting if network downloads are intended. |
+| `/nutcracker:savings` is unknown or `savings.py` is missing | Update the plugin, rerun setup/installer, and restart the client. |
+| Savings report is empty | Check that setup succeeded, then run an eligible verbose command; Codex must use the Nutcracker wrapper. |
+| Engine or interpreter seems wrong | Run `/nutcracker:doctor`; check `NUTCRACKER_PYTHON` and rerun setup as indicated. |
+
+## Show savings
+
+In Claude Code:
+
+```text
+/nutcracker:savings
+/nutcracker:savings --input-rate 2.5
+/nutcracker:savings --client claude
+/nutcracker:savings --days 7
+```
+
+In Codex, ask: **“Use Nutcracker to show my savings, using an input rate of $2.50 per million tokens.”**
+The installed skill runs the report with that rate. Add “for Codex only” to filter its logs.
+The Claude Code command also writes `~/.nutcracker/savings-report.html`, with totals, retrieval activity,
+and breakdowns by day and tool. Open that local file in a browser. Reopen frequency is an activity signal;
+it does not establish task success or answer quality.
+
+In a terminal after setup:
+
+```bash
+# macOS / Linux
+python3 "$HOME/.nutcracker/savings.py" --input-rate 2.5
+```
+
+```powershell
+# Windows PowerShell
+py -3 "$env:USERPROFILE/.nutcracker/savings.py" --input-rate 2.5
+```
+
+From a checkout, with no installation or engine required:
+
+```bash
+python nutcracker-claude-code/scripts/nc_savings.py --input-rate 2.5
+```
+
+Options: `--client all|claude|codex` (default `all`), `--input-rate NUMBER` (USD per million input tokens),
+`--home PATH` (custom Nutcracker data directory), `--days N`, and `--json` (machine-readable report).
+Terminal reports are read-only by default. Add `--html` to write `NUTCRACKER_HOME/savings-report.html`,
+or `--out PATH` to write HTML elsewhere. JSON remains parseable and includes the report path if HTML was requested.
+The older `--model sonnet|opus|haiku` option is accepted as a label only; it does not set or detect a price.
+`NUTCRACKER_HOME` selects the default data directory. If you installed with a custom data directory,
+run `savings.py` from that directory and pass `--home PATH` or retain `NUTCRACKER_HOME` in the environment.
+`NUTCRACKER_INPUT_USD_PER_MILLION` sets the default rate; an explicit `--input-rate` overrides it.
+
+The report merges the persistent `savings.jsonl` ledger with retained size-only session stats, including logs
+written before the ledger existed, without counting the same event twice. It prints
+sessions, shortened outputs, raw output reduction, estimated tokens removed, a USD reference value, and
+retrieval output added back. Invalid/partial log records are skipped and counted. No report data is uploaded.
+
+**What the money figure means:** `(original chars - replacement chars) / 4 / 1,000,000 × input rate`.
+The default `$3` is an illustrative reference rate, **not a detected model price**. Supply your own applicable
+rate for Claude or Codex. Mixed-model logs have no model attribution; use separate reports/data directories
+when you need different rates. The estimate values raw output reduction for **one input pass**, excludes
+caching, repeated turns, retrieval costs, and output costs, and is **not measured bill savings**. Client-side
+truncation can also make raw output reduction differ from provider-billed tokens. Subscriptions do not turn
+this reference value into a cash refund. Retrieval output is shown separately and deducted in an additional net
+reference estimate. A negative net estimate is possible when retrieval output exceeds reductions; it is not hidden.
+
+New size-only ledger history **survives session cleanup**. Full stored output and per-session logs still expire
+normally after 7 days; history from before the ledger was installed is limited to surviving legacy logs.
+Date grouping uses UTC. Legacy rows without timestamps use their log file's modification time, so historical
+day filters are approximate for those rows. Use `--json` to save snapshots. You can set
+`NUTCRACKER_RETENTION_DAYS=0` for client processes to disable full-output cleanup too, if desired.
 
 ### Releasing (maintainers)
 
 | What | How |
 |---|---|
 | Local build + tests + zip | `./build.sh` at the repo root |
-| CI | `.github/workflows/ci.yml`: repo checks, engine Rust + Python, plugin tests on Linux and macOS |
+| CI | `.github/workflows/ci.yml`: repo checks, engine Rust + Python, native plugin tests on Windows, macOS, and Linux |
 | Plugin release | bump `plugin.json` (both copies), `marketplace.json`, CHANGELOG; push tag `plugin-vX.Y.Z` -> GitHub Release with the zip |
 | Engine on PyPI | set up PyPI trusted publishing (steps at the top of `engine-release.yml`); push tag `engine-vX.Y.Z` -> wheels for Linux/macOS/Windows (x86 + ARM), tested, published |
 
@@ -108,6 +268,7 @@ From a local checkout instead: `claude --plugin-dir ./nutcracker-claude-code`. U
 | `NUTCRACKER_RESTORE_MAX_CHARS` | 20000 | cap on one restore/grep answer |
 | `NUTCRACKER_RETENTION_DAYS` | 7 | stored sessions older than this are deleted at session start |
 | `NUTCRACKER_HOME` | `~/.nutcracker` | where sessions are stored |
+| `NUTCRACKER_INPUT_USD_PER_MILLION` | 3 | illustrative savings-report input rate; override with your own rate |
 | `NUTCRACKER_DISABLE` / `NUTCRACKER_DEBUG` | – | `1` turns the hooks off / prints hook errors |
 
 ## Engine change (engine_patch/)

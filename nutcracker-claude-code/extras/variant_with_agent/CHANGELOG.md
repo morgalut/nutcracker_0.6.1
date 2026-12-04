@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.0 — shared output runtime
+
+* `/nutcracker:savings` reports retained token reductions and a configurable USD reference estimate;
+  setup installs a standalone `savings.py` report, and the Codex skill can run it too. Estimates explicitly
+  distinguish input-token value from measured bill savings, show retrieval overhead, and support JSON export.
+* Integrated the client-ready worktree: `/nutcracker:doctor`, plugin guide skill, versioned MCP startup
+  instructions, interpreter relaunch for missing/old engines, and UTF-8 handling across Windows subprocesses.
+* Savings history now persists in a size-only ledger independently of output retention. Reports merge legacy
+  logs without duplicate events, show retrieval activity and signed net estimates, and support day filtering
+  and optional HTML reports. USD estimates remain reference values, not bill savings or guaranteed lower bounds.
+* One-command public installer configures installed Claude Code and Codex clients on Windows, macOS, and Linux.
+* Plugin releases build and test native engine wheels on all five targets, bundle them in the archive, and attach
+  them to GitHub Releases. Setup can use GitHub wheels when PyPI is unavailable; no Rust compiler is required.
+* Codex integration adds a skill for verbose command capture and MCP tools for full-output retrieval.
+* Windows launchers handle native paths, Python Store aliases, and UTF-8 output.
+* Output capture, gists, command deltas, and retrieval share the engine's output runtime.
+* When the installed engine lacks that runtime, the plugin skips output capture and setup checks for an updated engine.
+
 ## 0.7.0 — install for any Claude Code user
 * **New:** marketplace install (`/plugin marketplace add morgalut/nutcracker_0.6.1`, `/plugin install nutcracker@nutcracker`).
 * **New:** `/nutcracker:setup` + `scripts/setup.py`: installs the engine into `~/.nutcracker/venv`; `scripts/run.sh`

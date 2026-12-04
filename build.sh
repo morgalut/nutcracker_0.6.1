@@ -85,10 +85,8 @@ if [ "$ZIP" = 1 ]; then
   VERSION="$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$PLUGIN/.claude-plugin/plugin.json")"
   OUT="$ROOT/nutcracker-claude-code-$VERSION.zip"
   step "Package v$VERSION"
-  find "$PLUGIN" \( -name __pycache__ -o -name .pytest_cache \) -prune -exec rm -rf {} +
   [ -e "$OUT" ] && echo "replacing existing $(basename "$OUT") (bump the version in plugin.json to keep it)"
-  rm -f "$OUT"
-  (cd "$ROOT" && zip -qr "$OUT" "$(basename "$PLUGIN")")
+  bash "$ROOT/tools/package_plugin.sh" "$OUT"
   echo "$OUT ($(du -h "$OUT" | cut -f1))"
 fi
 

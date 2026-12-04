@@ -1,0 +1,199 @@
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs b/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs
+@@ -125,6 +125,89 @@
+         }
+     }
+ 
++    // Work from the original components so the oracle does not round normalized
++    // components to f32 before accumulating their dot product.
++    fn reference_cosine(a: &[f32], b: &[f32]) -> f64 {
++        let (dot, a_squared, b_squared) =
++            a.iter()
++                .zip(b)
++                .fold((0.0, 0.0, 0.0), |(dot, a_squared, b_squared), (&a, &b)| {
++                    let (a, b) = (f64::from(a), f64::from(b));
++                    (dot + a * b, a_squared + a * a, b_squared + b * b)
++                });
++        if a_squared == 0.0 || b_squared == 0.0 {
++            return 0.0;
++        }
++        dot / (a_squared * b_squared).sqrt()
++    }
++
++    #[test]
++    fn generated_dense_search_matches_reference_cosine() {
++        let directions: Vec<_> = (-2..=2)
++            .flat_map(|x| (-2..=2).map(move |y| [x as f32, y as f32]))
++            .collect();
++        let scales = [f32::from_bits(1), 1.0, f32::MAX / 2.0];
++        for scale in scales {
++            let documents: Vec<Vec<_>> = directions
++                .chunks(2)
++                .map(|pair| {
++                    pair.iter()
++                        .map(|direction| direction.map(|x| x * scale).to_vec())
++                        .collect()
++                })
++                .collect();
++            let mut index = SearchIndex::default();
++            for (doc, chunks) in documents.iter().enumerate() {
++                index.set_vectors(doc as u32, chunks).unwrap();
++            }
++
++            for query_scale in scales {
++                for direction in &directions {
++                    let query = direction.map(|x| x * query_scale);
++                    let scores = index.dense_scores(&query, &Searchable, documents.len());
++                    let context = (scale, query_scale, direction);
++                    let mut seen = vec![false; documents.len()];
++                    for &(doc, score) in &scores {
++                        let doc = doc as usize;
++                        assert!(!seen[doc], "duplicate document {doc}: {context:?}");
++                        seen[doc] = true;
++                        let expected = documents[doc]
++                            .iter()
++                            .map(|chunk| reference_cosine(&query, chunk))
++                            .fold(0.0_f64, f64::max);
++                        assert!(
++                            expected > 0.0
++                                && score > 0.0
++                                && score <= 1.0
++                                && (score - expected).abs() <= 1e-5,
++                            "document {doc}: {score} vs {expected}, {context:?}"
++                        );
++                    }
++                    for (doc, chunks) in documents.iter().enumerate() {
++                        let positive = chunks.iter().any(|v| reference_cosine(&query, v) > 0.0);
++                        assert_eq!(seen[doc], positive, "document {doc}: {context:?}");
++                    }
++                    for pair in scores.windows(2) {
++                        let [(a_id, a_score), (b_id, b_score)] = pair else {
++                            unreachable!("windows(2) always returns pairs");
++                        };
++                        assert!(
++                            a_score > b_score || (a_score == b_score && a_id > b_id),
++                            "{pair:?}: {context:?}"
++                        );
++                    }
++                    for k in [0, 1, 3] {
++                        assert_eq!(
++                            index.dense_scores(&query, &Searchable, k),
++                            scores[..k.min(scores.len())],
++                            "top {k}: {context:?}"
++                        );
++                    }
++                }
++            }
++        }
++    }
++
+     fn assert_parallel_vectors_match(stored: f32, query: f32) {
+         let mut index = SearchIndex::default();
+         index.set_vectors(0, &[vec![stored, 2.0 * stored]]).unwrap();
+diff --git a/nutcracker-engine-src/crates/application/context-manager/tests/token_limits.rs b/nutcracker-engine-src/crates/application/context-manager/tests/token_limits.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/tests/token_limits.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/tests/token_limits.rs
+@@ -1,4 +1,7 @@
+-use context_manager::{ContextManager, Error, Focus, NewEntry, Policy, Role};
++use context_manager::{
++    ContextManager, Error, Focus, NewEntry, Policy, Role, MAX_ENTRY_TOKENS,
++    MAX_MESSAGE_OVERHEAD_TOKENS,
++};
+ 
+ fn session() -> (ContextManager, u64) {
+     let mut manager = ContextManager::new(Policy::default()).unwrap();
+@@ -129,8 +132,6 @@
+ 
+ #[test]
+ fn maximum_token_cost_builds_after_reload() {
+-    use context_manager::{MAX_ENTRY_TOKENS, MAX_MESSAGE_OVERHEAD_TOKENS};
+-
+     let total = 2 * (MAX_ENTRY_TOKENS + MAX_MESSAGE_OVERHEAD_TOKENS);
+     let mut manager = ContextManager::new(Policy {
+         max_input_tokens: total,
+@@ -159,3 +160,84 @@
+         total
+     );
+ }
++
++#[test]
++fn generated_budget_boundaries_match_wide_token_accounting() {
++    let overheads = [0, 4, MAX_MESSAGE_OVERHEAD_TOKENS];
++    let counts = [1, 17, MAX_ENTRY_TOKENS - 1, MAX_ENTRY_TOKENS];
++    let focus = Focus {
++        task: "older evidence".into(),
++        ..Focus::default()
++    };
++
++    for overhead in overheads {
++        for older in counts {
++            for newest in counts {
++                let required = u128::from(newest) + u128::from(overhead);
++                let full = required + u128::from(older) + u128::from(overhead);
++                for budget in [required - 1, required, full - 1, full, full + 1] {
++                    if budget == 0 {
++                        continue;
++                    }
++                    let available = u64::try_from(budget).unwrap();
++                    // Exercise subtraction near the u64 limit while keeping exact-fit
++                    // and one-token-short cases for the actual input allowance.
++                    let mut manager = ContextManager::new(Policy {
++                        max_input_tokens: u64::MAX,
++                        reserved_output_tokens: u64::MAX - available,
++                        per_message_overhead_tokens: overhead,
++                        keep_recent: 1,
++                        ..Policy::default()
++                    })
++                    .unwrap();
++                    let mut add = |text, tokens| {
++                        let mut entry = NewEntry::new(Role::User, text);
++                        entry.tokens = Some(tokens);
++                        manager.add(entry).unwrap()
++                    };
++                    let older_id = add("older evidence", older);
++                    let newest_id = add("newest evidence", newest);
++
++                    for focus in [None, Some(&focus)] {
++                        let case = (overhead, older, newest, budget, focus.is_some());
++                        let result = manager.build_with(focus);
++                        if budget < required {
++                            assert_eq!(
++                                result.unwrap_err(),
++                                Error::BudgetExceeded {
++                                    required_tokens: u64::try_from(required).unwrap(),
++                                    available_tokens: available,
++                                },
++                                "{case:?}"
++                            );
++                            continue;
++                        }
++
++                        let view = result.unwrap_or_else(|err| panic!("{case:?}: {err}"));
++                        let (ids, expected) = if budget >= full {
++                            (vec![older_id, newest_id], full)
++                        } else {
++                            (vec![newest_id], required)
++                        };
++                        assert_eq!(
++                            view.items.iter().map(|item| item.id).collect::<Vec<_>>(),
++                            ids,
++                            "{case:?}"
++                        );
++                        let rendered: u128 =
++                            view.items.iter().map(|item| u128::from(item.tokens)).sum();
++                        assert_eq!(rendered, expected, "{case:?}");
++                        assert_eq!(u128::from(view.report.tokens_in_view), expected, "{case:?}");
++                        assert_eq!(u128::from(view.report.tokens_full), full, "{case:?}");
++                        assert_eq!(view.report.available_input_tokens, available, "{case:?}");
++                        assert_eq!(
++                            u128::from(view.report.remaining_tokens),
++                            budget - expected,
++                            "{case:?}"
++                        );
++                    }
++                }
++            }
++        }
++    }
++}

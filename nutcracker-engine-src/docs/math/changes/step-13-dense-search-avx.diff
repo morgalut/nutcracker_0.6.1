@@ -1,0 +1,209 @@
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs b/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/search/vectors.rs
+@@ -1,6 +1,68 @@
+ use super::{Links, SearchIndex};
+ use rustc_hash::{FxHashMap, FxHashSet};
+ 
++type Similarity = fn(&[f32], &[f32]) -> f32;
++
++fn scalar_similarity(row: &[f32], query: &[f32]) -> f32 {
++    // An f32 running sum can drift past 1e-5 on long embeddings.
++    let dot: f64 = row
++        .iter()
++        .zip(query)
++        .map(|(&a, &b)| f64::from(a) * f64::from(b))
++        .sum();
++    dot.clamp(-1.0, 1.0) as f32
++}
++
++fn similarity_kernel(dimensions: usize) -> Similarity {
++    #[cfg(target_arch = "x86_64")]
++    if (256..=3072).contains(&dimensions) && std::arch::is_x86_feature_detected!("avx") {
++        return |row, query| {
++            // SAFETY: This function pointer is selected only on an AVX-capable CPU.
++            let dot = unsafe { avx_dot(row, query) };
++            // Products of f32 values are exact in f64. For these normalized rows
++            // the sum of absolute products is below 2 by Cauchy–Schwarz. Each
++            // accumulation uses at most len + 4 additions, so this bound covers
++            // both summation orders and rounding of the interval endpoints.
++            let error = 4.0 * row.len() as f64 * f64::EPSILON;
++            let lower = (dot - error).clamp(-1.0, 1.0) as f32;
++            let upper = (dot + error).clamp(-1.0, 1.0) as f32;
++            if lower.to_bits() == upper.to_bits() {
++                lower
++            } else {
++                scalar_similarity(row, query)
++            }
++        };
++    }
++    #[cfg(not(target_arch = "x86_64"))]
++    let _ = dimensions;
++    scalar_similarity
++}
++
++#[cfg(target_arch = "x86_64")]
++#[target_feature(enable = "avx")]
++unsafe fn avx_dot(row: &[f32], query: &[f32]) -> f64 {
++    use std::arch::x86_64::*;
++
++    let mut sum = _mm256_setzero_pd();
++    let (rows, row_tail) = row.as_chunks::<4>();
++    let (queries, query_tail) = query.as_chunks::<4>();
++    for (a, b) in rows.iter().zip(queries) {
++        // SAFETY: Each chunk has four readable floats and the loads allow unaligned addresses.
++        let a = unsafe { _mm256_cvtps_pd(_mm_loadu_ps(a.as_ptr())) };
++        let b = unsafe { _mm256_cvtps_pd(_mm_loadu_ps(b.as_ptr())) };
++        sum = _mm256_add_pd(sum, _mm256_mul_pd(a, b));
++    }
++    let mut lanes = [0.0; 4];
++    // SAFETY: lanes has space for four doubles and the store allows unaligned addresses.
++    unsafe { _mm256_storeu_pd(lanes.as_mut_ptr(), sum) };
++    lanes.iter().sum::<f64>()
++        + row_tail
++            .iter()
++            .zip(query_tail)
++            .map(|(&a, &b)| f64::from(a) * f64::from(b))
++            .sum::<f64>()
++}
++
+ /// Normalize finite components, returning `None` for a zero vector.
+ fn normalize(vector: &[f32]) -> Option<impl Iterator<Item = f32> + '_> {
+     let norm = vector
+@@ -80,19 +142,14 @@
+             return Vec::new();
+         };
+         let query: Vec<_> = query.collect();
++        let similarity = similarity_kernel(self.dense_dim);
+         let mut best: FxHashMap<u32, f32> = FxHashMap::default();
+         for (i, owner) in self.dense_owner.iter().enumerate() {
+             if !links.searchable(*owner) {
+                 continue;
+             }
+             let v = &self.dense_vecs[i * self.dense_dim..(i + 1) * self.dense_dim];
+-            // Sum in f64: an f32 running sum can drift past 1e-5 on long embeddings.
+-            let dot: f64 = v
+-                .iter()
+-                .zip(&query)
+-                .map(|(&a, &b)| f64::from(a) * f64::from(b))
+-                .sum();
+-            let sim = dot.clamp(-1.0, 1.0) as f32;
++            let sim = similarity(v, &query);
+             let e = best.entry(*owner).or_insert(f32::MIN);
+             if sim > *e {
+                 *e = sim;
+@@ -125,6 +182,53 @@
+         }
+     }
+ 
++    #[test]
++    fn dense_search_preserves_scalar_top_k_at_rounding_boundaries() {
++        // An incomplete SIMD chunk exercises the scalar tail.
++        let mut query = vec![1.0_f32; 257];
++        query[256] = 2.0;
++        let mut cancellation = vec![0.0; query.len()];
++        cancellation[..5].copy_from_slice(&[1.0, 1e-20, 0.0, 0.0, -1.0]);
++        let mut nearly_equal = query.clone();
++        nearly_equal[256] = f32::from_bits(query[256].to_bits() + 1);
++        let documents = [
++            vec![query.clone()],
++            vec![cancellation.clone()],
++            vec![cancellation, nearly_equal],
++            vec![query.iter().map(|&x| -x).collect()],
++        ];
++        let normalized_query: Vec<_> = super::normalize(&query).unwrap().collect();
++        #[cfg(target_arch = "x86_64")]
++        if std::arch::is_x86_feature_detected!("avx") {
++            let row: Vec<_> = super::normalize(&documents[1][0]).unwrap().collect();
++            // SAFETY: The feature check above guarantees AVX support.
++            assert!(unsafe { super::avx_dot(&row, &normalized_query) } > 0.0);
++        }
++        let mut expected = Vec::new();
++        let mut index = SearchIndex::default();
++        for (doc, chunks) in documents.iter().enumerate() {
++            index.set_vectors(doc as u32, chunks).unwrap();
++            let score = chunks
++                .iter()
++                .map(|chunk| {
++                    let row: Vec<_> = super::normalize(chunk).unwrap().collect();
++                    super::scalar_similarity(&row, &normalized_query)
++                })
++                .fold(0.0_f32, f32::max);
++            if score > 0.0 {
++                expected.push((doc as u32, f64::from(score)));
++            }
++        }
++        expected.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.cmp(&a.0)));
++        assert_eq!(expected.iter().map(|x| x.0).collect::<Vec<_>>(), [2, 0]);
++        for k in 0..=documents.len() {
++            assert_eq!(
++                index.dense_scores(&query, &Searchable, k),
++                expected[..k.min(expected.len())]
++            );
++        }
++    }
++
+     // Work from the original components so the oracle does not round normalized
+     // components to f32 before accumulating their dot product.
+     fn reference_cosine(a: &[f32], b: &[f32]) -> f64 {
+diff --git a/nutcracker-engine-src/docs/math/VECTOR_BENCHMARK.md b/nutcracker-engine-src/docs/math/VECTOR_BENCHMARK.md
+--- a/nutcracker-engine-src/docs/math/VECTOR_BENCHMARK.md
++++ b/nutcracker-engine-src/docs/math/VECTOR_BENCHMARK.md
+@@ -98,3 +98,46 @@
+ search path. A production Rayon cutoff needs measurements with real candidate density,
+ filtering, sorting, and concurrent queries because this harness gives one scan exclusive
+ use of its worker pool. The largest matrix on this host exceeded the 96 MiB L3 cache.
++
++## Step 13 · Serial AVX in dense search
++
++Dense search now selects serial AVX on x86-64 with runtime AVX support and
++256–3,072 dimensions, the range bracketed by the step 12 measurements. The scalar
++kernel handles other dimensions and CPUs. The AVX kernel sums in four `f64` lanes.
++When a conservative error interval spans more than one clamped `f32` result, the
++scalar kernel computes the score. This preserves scalar scores around zero and
++near ties, where even a small difference can affect filtering or top-K. The
++search regression covers cancellation, a partial SIMD chunk, best-chunk selection,
++and top-K tie-breaking. Parallel search remains an experiment.
++
++A temporary harness in `target/step13/search-bench` compiled the before and after
++`vectors.rs` modules directly with matching search-index fields and a synthetic
++searchability predicate. It timed dense search including query normalization,
++filtering, best-of-two chunk aggregation, and top-10 sorting. Each case rotated
++through eight deterministic queries, checked exact score and ID list equality,
++and took 101 samples per backend after 12 warmups. The backends alternated order.
++The table gives median per-run p95 across three release runs pinned to one logical
++CPU on the Linux Ryzen host above. The 25% predicate selects every fourth document.
++The one-row case always searches its only document.
++
++| Rows | Dimensions | Searchable | Scalar p95 (µs) | AVX p95 (µs) | Speedup |
++| ---: | ---: | ---: | ---: | ---: | ---: |
++| 1 | 256 | 100% | 0.591 | 0.441 | 1.34× |
++| 1 | 1,024 | 100% | 2.204 | 1.623 | 1.36× |
++| 1 | 3,072 | 100% | 6.493 | 4.759 | 1.36× |
++| 128 | 256 | 100% | 21.691 | 6.963 | 3.12× |
++| 128 | 256 | 25% | 5.811 | 2.174 | 2.67× |
++| 128 | 1,024 | 100% | 85.311 | 24.667 | 3.46× |
++| 128 | 1,024 | 25% | 21.731 | 7.394 | 2.94× |
++| 128 | 3,072 | 100% | 246.587 | 73.479 | 3.36× |
++| 128 | 3,072 | 25% | 67.237 | 21.391 | 3.14× |
++| 4,096 | 256 | 100% | 730.792 | 279.729 | 2.61× |
++| 4,096 | 256 | 25% | 185.511 | 76.765 | 2.42× |
++| 4,096 | 1,024 | 100% | 2,687.471 | 756.611 | 3.55× |
++| 4,096 | 1,024 | 25% | 678.744 | 194.788 | 3.48× |
++| 4,096 | 3,072 | 100% | 8,175.117 | 2,829.810 | 2.89× |
++| 4,096 | 3,072 | 25% | 2,260.374 | 669.456 | 3.38× |
++
++These measurements cover single-query dense search on one x86-64 host with
++synthetic vectors. Full engine latency, concurrent queries, other CPUs and
++Python wheel/runtime performance were unmeasured in this step.
+diff --git a/nutcracker-engine-src/docs/math/changes/README.md b/nutcracker-engine-src/docs/math/changes/README.md
+--- a/nutcracker-engine-src/docs/math/changes/README.md
++++ b/nutcracker-engine-src/docs/math/changes/README.md
+@@ -19,6 +19,7 @@
+ | 10. Review: dot product precision | [step-10-review-dot-precision.diff](step-10-review-dot-precision.diff) | 1 changed (`vectors.rs`, including its test) | 16 | 4 |
+ | 10. Review: saved policy on load | [step-10-review-load-policy.diff](step-10-review-load-policy.diff) | 3 changed (`engine.py`, `persistence.py`, `test_engine.py`) | 56 | 9 |
+ | 12. Isolated dense vector benchmark | [step-12-vector-benchmark.diff](step-12-vector-benchmark.diff) | 4 new files, 1 changed document | 382 | 0 |
++| 13. Serial AVX in dense search | [step-13-dense-search-avx.diff](step-13-dense-search-avx.diff) | 3 changed (including regression and benchmark results) | 155 | 7 |
+ 
+ The last patch comes after 8b. `NutCracker.load` passes the saved policy to the class constructor
+ again, so subclasses see it. It replays the session without an audit path first, then constructs the

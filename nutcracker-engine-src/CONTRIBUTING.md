@@ -14,8 +14,9 @@ Running `pytest` before `maturin develop` stops with an explanation instead of t
 ```bash
 cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 python tools/release_gate.py source
+python tools/check_architecture.py     # crate layer rules, see ../docs/ARCHITECTURE.md
 ```
-A change that touches trust, wrapping, taint or quarantine needs a new case in `evals/adversarial.py` or `crates/context-manager/tests` and the numbers in `docs/evidence/` regenerated. A change to a provider adapter needs a validation against the SDK types (`python/tests/test_integrations.py`) and, for behaviour, a run of `python/tests/live` with your own keys.
+A change that touches trust, wrapping, taint or quarantine needs a new case in `evals/adversarial.py` or `crates/application/context-manager/tests` and the numbers in `docs/evidence/` regenerated. A change to a provider adapter needs a validation against the SDK types (`python/tests/test_integrations.py`) and, for behaviour, a run of `python/tests/live` with your own keys.
 
 ## Release
 Tag `vX.Y.Z`. The workflow builds wheels (Linux x86_64/aarch64, macOS arm64/x86_64, Windows), runs the release gate, installs every built wheel on its own platform for Python 3.10–3.13 and runs the tests, and only then publishes. Never publish from a developer machine.

@@ -10,13 +10,73 @@ import json
 import os
 import re
 import sys
+import time
+import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import nc_ledger as ledger  # noqa: E402
 import nc_store as store  # noqa: E402
 
-SERVER_INFO = {"name": "nutcracker", "version": "0.6.0"}
+
+def engine_python() -> str | None:
+    """The interpreter that has the engine, in scripts/run.sh's order: NUTCRACKER_PYTHON, then the setup venv."""
+    home = os.environ.get("NUTCRACKER_HOME") or os.path.join(os.path.expanduser("~"), ".nutcracker")
+    for cand in (os.environ.get("NUTCRACKER_PYTHON"), os.path.join(home, "venv", "bin", "python"),
+                 os.path.join(home, "venv", "Scripts", "python.exe")):
+        if cand and os.path.isfile(cand):
+            return cand
+    return None
+
+
+def relaunch_with_engine() -> None:
+    """.mcp.json starts this with a plain python3/python (no `sh`, so it also works on Windows without Git Bash on
+    PATH). If that interpreter lacks the engine, hand over to the one that has it; stdin/stdout are inherited."""
+    import importlib.util
+    import subprocess
+
+    if os.environ.get("NUTCRACKER_RELAUNCHED"):
+        return
+    try:  # the runtime this plugin needs; an older nutcracker_ai on the system Python does not count
+        if importlib.util.find_spec("nutcracker_ai.outputs") is not None:
+            return
+    except (ImportError, ValueError):
+        pass
+    target = engine_python()
+    if not target or os.path.realpath(target) == os.path.realpath(sys.executable):
+        return
+    env = dict(os.environ, NUTCRACKER_RELAUNCHED="1")
+    try:
+        # -I: a stray PYTHONPATH (e.g. pointing at an old engine) must not shadow the venv's engine
+        sys.exit(subprocess.call([target, "-I", os.path.abspath(__file__), *sys.argv[1:]], env=env))
+    except OSError:
+        return  # broken venv: serve anyway; tool calls report the missing engine
+
+def _plugin_version() -> str:
+    try:
+        manifest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".claude-plugin", "plugin.json")
+        with open(manifest, encoding="utf-8") as f:
+            return str(json.load(f)["version"])
+    except Exception:
+        return "unknown"
+
+
+SERVER_INFO = {"name": "nutcracker", "version": _plugin_version()}
+# Sent once at initialize; Claude Code adds it to the system prompt, so Claude knows what the plugin does
+# even when the user asks about it before any output was shortened.
+INSTRUCTIONS = (
+    "Nutcracker is a Claude Code plugin that saves context: large output from Bash, Grep, Glob, WebFetch, WebSearch "
+    "and MCP tools is stored locally (NUTCRACKER_HOME, default ~/.nutcracker) and replaced by a short GIST that starts "
+    "with '[nutcracker]' and names a ref like nc:3f9a2c1b:42. The gist is not the full output: when you need lines that "
+    "are not shown, use grep_context(ref, pattern) or restore_context(ref, start_line, end_line); use search_context "
+    "to find earlier stored output. Nothing is lost and nothing leaves the machine. Read/Edit/Write output is never "
+    "shortened. User commands: /nutcracker:setup (one-time engine install), /nutcracker:doctor (diagnose), "
+    "/nutcracker:savings (recorded output reductions and estimated input-token dollar value), "
+    "/nutcracker:quick (run a routine request on Haiku). In Codex, only commands run through the Nutcracker "
+    "skill's wrapper are captured; other tool outputs are not intercepted. Dollar values are reference estimates, "
+    "not measured bill savings. Set NUTCRACKER_DISABLE=1 to turn capture off."
+)
 DEFAULT_PROTOCOL = "2025-06-18"
-MAX_CHARS = store.env_int("NUTCRACKER_RESTORE_MAX_CHARS", 20_000)
+DEFAULT_MAX_CHARS = 20_000
 
 TOOLS = [
     {
@@ -83,17 +143,15 @@ def engine_for(path):
 
 def stored_text(ref: str) -> str:
     path, entry_id = store.parse_ref(ref)
-    ctx = engine_for(path)
-    info = ctx.get(entry_id)
-    if info.quarantined is not None:
-        raise PermissionError(f"{ref} is quarantined and cannot be restored")
-    return store.restore_output(ctx, path, entry_id)
+    with store.locked(path):
+        return store.checked_restore(engine_for(path), path, entry_id)
 
 
 def cap(text: str) -> str:
-    if len(text) <= MAX_CHARS:
+    max_chars = store.env_int("NUTCRACKER_RESTORE_MAX_CHARS", DEFAULT_MAX_CHARS)
+    if len(text) <= max_chars:
         return text
-    return text[:MAX_CHARS] + f"\n[truncated at {MAX_CHARS:,} chars; ask for a narrower line range]"
+    return text[:max_chars] + f"\n[truncated at {max_chars:,} chars; ask for a narrower line range]"
 
 
 def restore_context(args: dict) -> str:
@@ -154,7 +212,9 @@ def log_call(name: str, args: dict, out_chars: int, is_error: bool) -> None:
         path = store.parse_ref(ref)[0] if ref else store.latest_session()
         if path is None:
             return
-        row = {"tool": name, "ref": ref, "out_chars": out_chars, "error": is_error}
+        row = {"tool": name, "ref": ref, "out_chars": out_chars, "error": is_error,
+               "ts": int(time.time()), "event_id": uuid.uuid4().hex}
+        ledger.record({"event": "restore", "session": path.stem, **row})
         fd = os.open(path.with_suffix(".mcp.jsonl"), os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
@@ -171,7 +231,8 @@ def handle(msg: dict):
         return None  # notification (e.g. notifications/initialized)
     if method == "initialize":
         version = (msg.get("params") or {}).get("protocolVersion") or DEFAULT_PROTOCOL
-        result = {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": SERVER_INFO}
+        result = {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": SERVER_INFO,
+                  "instructions": INSTRUCTIONS}
     elif method == "ping":
         result = {}
     elif method == "tools/list":
@@ -196,6 +257,12 @@ def handle(msg: dict):
 
 
 def main() -> None:
+    relaunch_with_engine()
+    for stream in (sys.stdin, sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")  # Windows defaults to the ANSI code page
+        except (AttributeError, ValueError):
+            pass
     for line in sys.stdin:
         line = line.strip()
         if not line:

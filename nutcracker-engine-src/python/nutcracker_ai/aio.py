@@ -12,15 +12,16 @@ if order matters, ``await`` one before starting the next.
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import inspect
 import os
 from functools import partial
 from typing import Any, Awaitable, Callable, Iterable, Mapping, Optional, Sequence, Union
 
 from . import counters, providers
+from ._engine.budget import apply_budget_check, budget_error, check_result, tighten_policy
+from ._engine.tokens import calibration_scale
 from .engine import NutCracker
-from .errors import BudgetExceededError, InvalidEntryError
+from .errors import BudgetExceededError as BudgetExceededError, InvalidEntryError
 from .types import CheckResult, View
 
 
@@ -86,23 +87,16 @@ class AsyncNutCracker:
         try:
             for round_no in range(max_rounds + 1):
                 view = await self.build(**build_kwargs)
-                res = dataclasses.replace(await self.check(view, client, tools=tools), available_tokens=target)
-                res = dataclasses.replace(res, fits=res.actual_tokens <= target)
-                view.check = res
+                res = apply_budget_check(view, await self.check(view, client, tools=tools), target)
                 if res.fits:
                     return view
                 if round_no == max_rounds:
                     break
-                tight = int(view.report.tokens_in_view * (target / max(1, res.actual_tokens)) * (1.0 - headroom))
-                if tight < 1:
+                policy = tighten_policy(policy, view, res, target, headroom)
+                if policy is None:
                     break
-                policy = dataclasses.replace(policy, max_input_tokens=tight + policy.reserved_output_tokens)
                 eng.policy = policy
-            raise BudgetExceededError(
-                "BUDGET_EXCEEDED",
-                f"provider counts {res.actual_tokens} tokens but only {res.available_tokens} are available "
-                f"after {max_rounds} rebuilds",
-            )
+            raise budget_error(res, max_rounds)
         finally:
             if eng.policy != original:
                 eng.policy = original
@@ -119,6 +113,7 @@ class AsyncNutCracker:
 
     @classmethod
     async def load(cls, source: Union[str, "os.PathLike[str]"], **kwargs: Any) -> "AsyncNutCracker":
+        """Load a saved session. Pass ``audit_path`` again to resume file-backed audit."""
         engine = await asyncio.to_thread(NutCracker.load, source, **kwargs)
         self = cls.__new__(cls)
         self._sync = engine
@@ -150,8 +145,7 @@ class AsyncNutCracker:
             actual = await providers.agemini_count(view, client, p.id)
         else:
             raise InvalidEntryError("INVALID_ENTRY", "no counting endpoint is wired for this provider")
-        r = view.report
-        return CheckResult(r.tokens_in_view, actual, r.available_input_tokens, actual <= r.available_input_tokens)
+        return check_result(view, actual)
 
     async def calibrate(self, client: Any, samples: Optional[Sequence[str]] = None, *, margin: float = 1.05) -> float:
         """Async :meth:`NutCracker.calibrate`: sample counts are requested concurrently (async client)."""
@@ -178,6 +172,6 @@ class AsyncNutCracker:
             raise InvalidEntryError("INVALID_ENTRY", f"no counting endpoint for provider {p.provider!r}")
         name = eng._spec[0]
         ours = sum(await asyncio.gather(*(asyncio.to_thread(_core.count_tokens, name, t) for t in texts)))
-        scale = min(3.0, max(0.5, theirs / max(1, ours) * margin))
+        scale = calibration_scale(theirs, ours, margin)
         eng._spec = (name, scale, False)
         return scale

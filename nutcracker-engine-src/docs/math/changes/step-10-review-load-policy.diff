@@ -1,0 +1,116 @@
+diff --git a/nutcracker-engine-src/python/nutcracker_ai/engine.py b/nutcracker-engine-src/python/nutcracker_ai/engine.py
+--- a/nutcracker-engine-src/python/nutcracker_ai/engine.py
++++ b/nutcracker-engine-src/python/nutcracker_ai/engine.py
+@@ -17,7 +17,7 @@
+ from ._engine.enrichment import EmbeddingIndex, KeyEnricher
+ from ._engine.ingest import _epoch, _validate_row
+ from ._engine.model_tools import restore_definition, run_restore, run_search, search_definition
+-from ._engine.persistence import load_session, save_session
++from ._engine.persistence import load_session, read_session, save_session
+ from ._engine.tokens import TokenCounter, calibration_scale, count_tokens, tokenizer_spec
+ from ._engine.view_service import attach_diagnostics, encode_focus, require_present
+ from .diagnostics import Alert, Diagnosis
+@@ -25,6 +25,7 @@
+     BadSessionError as BadSessionError,
+     BudgetExceededError as BudgetExceededError,
+     InvalidEntryError,
++    InvalidPolicyError,
+     NutCrackerError as NutCrackerError,
+     RequiredFactMissingError as RequiredFactMissingError,
+     StaleViewError,
+@@ -650,10 +651,20 @@
+         record the load and subsequent content changes. File-backed audit requires a
+         local Unix filesystem.
+         """
+-        # Validate the options before load_session() records the load and locks the audit file.
+-        # The loaded core replaces this placeholder engine and brings the saved policy.
+-        self = cls(model=model, policy=Policy(), token_counter=token_counter, tokenizer=tokenizer, embedder=embedder)
+-        self._core, _ = load_session(source, audit_path)
++        text = read_session(source)  # read once, so both replays below see the same session
++        try:
++            core, policy = load_session(text)
++        except InvalidPolicyError:
++            if audit_path is None:
++                raise
++            # An audited load reports a bad saved policy as BAD_SESSION, before it opens the audit file.
++            load_session(text, audit_path)
++            raise
++        # Validate the options before the audited load records the load and locks the audit file.
++        self = cls(model=model, policy=policy, token_counter=token_counter, tokenizer=tokenizer, embedder=embedder)
++        if audit_path is not None:
++            core, _ = load_session(text, audit_path)
++        self._core = core
+         return self
+
+     def __repr__(self) -> str:
+diff --git a/nutcracker-engine-src/python/nutcracker_ai/_engine/persistence.py b/nutcracker-engine-src/python/nutcracker_ai/_engine/persistence.py
+--- a/nutcracker-engine-src/python/nutcracker_ai/_engine/persistence.py
++++ b/nutcracker-engine-src/python/nutcracker_ai/_engine/persistence.py
+@@ -34,10 +34,8 @@
+     return None
+
+
+-def load_session(
+-    source: Union[str, os.PathLike[str]],
+-    audit_path: Optional[Union[str, os.PathLike[str]]] = None,
+-) -> tuple[_core.Core, Policy]:
++def read_session(source: Union[str, os.PathLike[str]]) -> str:
++    """Return the session JSON: ``source`` itself, or the contents of the file it names."""
+     text = str(source)
+     if not text.lstrip().startswith("{"):
+         try:
+@@ -45,6 +43,14 @@
+                 text = f.read()
+         except UnicodeDecodeError:
+             raise BadSessionError("BAD_SESSION", "the session file is not valid UTF-8 text; it is corrupt or not a session") from None
++    return text
++
++
++def load_session(
++    text: str,
++    audit_path: Optional[Union[str, os.PathLike[str]]] = None,
++) -> tuple[_core.Core, Policy]:
++    """Replay session JSON. Only a call with ``audit_path`` touches an audit file."""
+     path = None if audit_path is None else os.fspath(audit_path)
+     loaded = _call(_core.Core.load, text, path)
+     policy = Policy.from_dict(json.loads(_call(loaded.policy)))
+diff --git a/nutcracker-engine-src/python/tests/test_engine.py b/nutcracker-engine-src/python/tests/test_engine.py
+--- a/nutcracker-engine-src/python/tests/test_engine.py
++++ b/nutcracker-engine-src/python/tests/test_engine.py
+@@ -381,6 +381,36 @@
+     assert list(tmp_path.iterdir()) == []
+
+
++@pytest.mark.parametrize("use_audit", [
++    False,
++    pytest.param(True, marks=pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")),
++])
++def test_load_passes_saved_policy_to_subclass_constructor(tmp_path, use_audit):
++    original = engine(5000)
++    seen = []
++
++    class Recording(NutCracker):
++        def __init__(self, *args, **kwargs):
++            seen.append(kwargs["policy"])
++            super().__init__(*args, **kwargs)
++            assert list(tmp_path.iterdir()) == []  # the audit file is not opened yet
++
++    loaded = Recording.load(original.save(), audit_path=tmp_path / "audit.json" if use_audit else None)
++
++    assert type(loaded) is Recording
++    assert seen == [original.policy]
++    assert loaded.policy == original.policy
++
++
++@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
++def test_load_with_invalid_saved_policy_is_a_bad_session_and_never_touches_the_audit_file(tmp_path):
++    data = json.loads(engine().save())
++    data["policy"]["reserved_output_tokens"] = data["policy"]["max_input_tokens"]
++    with pytest.raises(ck.BadSessionError):
++        NutCracker.load(json.dumps(data), audit_path=tmp_path / "audit.json")
++    assert list(tmp_path.iterdir()) == []
++
++
+ @pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
+ def test_close_audit_allows_reload_while_a_view_is_alive(tmp_path):
+     path = tmp_path / "audit.json"

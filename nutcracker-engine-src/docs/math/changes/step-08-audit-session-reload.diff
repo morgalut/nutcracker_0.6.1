@@ -1,0 +1,757 @@
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -133,8 +133,11 @@
+ 
+ Content writes use one repository transaction. With an audit file, the audit append happens before the
+ repository publishes the commit. Metadata changes (pin, quarantine, release, supersede, search keys) are only in
+-the journal and have no durable audit record. The failure cases that break the audit guarantee are in the system
+-review.
++the journal and have no durable audit record. For an audited reload, the engine first replays the
++journal in memory, then appends one session-loaded event and attaches the audit store.
++Pass the audit path again on each load. Closing audit releases the lock and causes subsequent
++audited writes on that engine to fail. See the [security contract](../nutcracker-engine-src/docs/contracts/security.md)
++for recovery and checksum semantics.
+ 
+ ### Build flow
+ 
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/engine/audit_tests.rs b/nutcracker-engine-src/crates/application/context-manager/src/engine/audit_tests.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/engine/audit_tests.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/engine/audit_tests.rs
+@@ -19,8 +19,8 @@
+ #[test]
+ fn cm_audit_01_uncertain_commit_leaves_the_engine_consistent() {
+     let sink = Arc::new(SwitchableSink::default());
+-    let repo = MemoryRepository::new().with_audit_sink(sink.clone());
+-    let mut engine = ContextManager::with_repo(Policy::default(), repo).unwrap();
++    let mut engine = ContextManager::new(Policy::default()).unwrap();
++    engine.store.attach_audit(sink.clone());
+     let original = engine.add(NewEntry::new(Role::User, "original")).unwrap();
+     let history = engine.history();
+     let tool_call = |content| {
+@@ -62,3 +62,38 @@
+     sink.0.store(false, Ordering::Relaxed);
+     assert_eq!(engine.add(tool_call("recovered")).unwrap(), original + 1);
+ }
++
++#[test]
++fn cm_audit_08_load_fails_closed_when_the_loaded_record_cannot_be_written() {
++    struct FailingSink(AuditSinkError);
++
++    impl AuditSink for FailingSink {
++        fn append(&self, _: &DurableAuditRecord) -> Result<(), AuditSinkError> {
++            Err(self.0.clone())
++        }
++    }
++
++    for (failure, code) in [
++        (AuditSinkError::Unavailable, "AUDIT_UNAVAILABLE"),
++        (AuditSinkError::Rejected, "AUDIT_UNAVAILABLE"),
++        (AuditSinkError::Uncertain, "AUDIT_UNCERTAIN"),
++    ] {
++        let data = ContextManager::new(Policy::default())
++            .unwrap()
++            .save()
++            .unwrap();
++        let loaded = ContextManager::load(&data).and_then(|mut engine| {
++            engine.store.audit_session_load(
++                Arc::new(FailingSink(failure)),
++                serde_json::from_str::<serde_json::Value>(&data).unwrap()["checksum"]
++                    .as_str()
++                    .unwrap()
++                    .to_owned(),
++                engine.journal.len(),
++                true,
++            )?;
++            Ok(engine)
++        });
++        assert_eq!(loaded.unwrap_err().code(), code);
++    }
++}
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/engine/mod.rs b/nutcracker-engine-src/crates/application/context-manager/src/engine/mod.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/engine/mod.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/engine/mod.rs
+@@ -24,7 +24,6 @@
+ use crate::error::Error;
+ use crate::model::{Op, Policy};
+ use build::memory::BuildMemory;
+-use context_memory::MemoryRepository;
+ use slot::Slot;
+ use std::path::Path;
+ use std::sync::Arc;
+@@ -60,25 +59,10 @@
+ impl ContextManager {
+     /// An in-memory engine. Nothing is written to disk.
+     pub fn new(policy: Policy) -> Result<Self, Error> {
+-        Self::with_repo(policy, MemoryRepository::new())
+-    }
+-
+-    /// Like [`new`](Self::new), with content changes recorded in an integrity-checked
+-    /// durable audit file before publication. Requires a local Unix filesystem.
+-    pub fn with_audit_file(policy: Policy, path: impl AsRef<Path>) -> Result<Self, Error> {
+-        let store = context_audit::AuditStore::open(path)
+-            .map_err(|_| Error::Storage("could not open the audit file"))?;
+-        Self::with_repo(
+-            policy,
+-            MemoryRepository::new().with_audit_sink(Arc::new(store)),
+-        )
+-    }
+-
+-    fn with_repo(policy: Policy, repo: MemoryRepository) -> Result<Self, Error> {
+         policy.validate()?;
+         Ok(Self {
+             policy,
+-            store: EntryStore::new(repo)?,
++            store: EntryStore::new()?,
+             slots: Vec::new(),
+             journal: Vec::new(),
+             tool_pairs: ToolPairRegistry::default(),
+@@ -86,6 +70,25 @@
+             index: crate::search::SearchIndex::default(),
+             eff_sup: Vec::new(),
+         })
++    }
++
++    /// Create an engine with durable audit on a local Unix filesystem.
++    pub fn with_audit_file(policy: Policy, path: impl AsRef<Path>) -> Result<Self, Error> {
++        let mut engine = Self::new(policy)?;
++        engine.store.attach_audit(Self::open_audit_file(path)?);
++        Ok(engine)
++    }
++
++    fn open_audit_file(path: impl AsRef<Path>) -> Result<Arc<context_audit::AuditStore>, Error> {
++        context_audit::AuditStore::open(path)
++            .map(Arc::new)
++            .map_err(|_| Error::Storage("could not open the audit file"))
++    }
++
++    /// Release the audit file lock. Content writes on this audited engine will fail closed.
++    /// This is idempotent and has no effect on an unaudited engine.
++    pub fn close_audit(&mut self) {
++        self.store.close_audit();
+     }
+ 
+     pub fn policy(&self) -> &Policy {
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/engine/session.rs b/nutcracker-engine-src/crates/application/context-manager/src/engine/session.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/engine/session.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/engine/session.rs
+@@ -1,6 +1,7 @@
+ use super::ContextManager;
+ use crate::error::Error;
+ use crate::model::{Op, Policy};
++use std::path::Path;
+ 
+ pub const SESSION_FORMAT: &str = "context-engine.session.v1";
+ 
+@@ -33,6 +34,16 @@
+ 
+     /// Rebuild an engine by replaying a saved journal. Every op is re-validated.
+     pub fn load(json: &str) -> Result<Self, Error> {
++        Self::load_session(json, None)
++    }
++
++    /// Replay and validate the journal, then record the load and audit subsequent content writes.
++    /// Audit configuration is not saved. Pass the audit path on every load.
++    pub fn load_with_audit_file(json: &str, path: impl AsRef<Path>) -> Result<Self, Error> {
++        Self::load_session(json, Some(path.as_ref()))
++    }
++
++    fn load_session(json: &str, audit_path: Option<&Path>) -> Result<Self, Error> {
+         #[derive(serde::Deserialize)]
+         struct In {
+             format: String,
+@@ -50,20 +61,34 @@
+                 parsed.format
+             )));
+         }
+-        if let Some(want) = &parsed.checksum {
+-            if &Self::ops_checksum(&parsed.ops)? != want {
+-                return Err(Error::BadSession(
+-                    "checksum mismatch: the session file was modified, truncated or corrupted"
+-                        .into(),
+-                ));
++        let verified = parsed.checksum.is_some();
++        let checksum = if verified || audit_path.is_some() {
++            Self::ops_checksum(&parsed.ops)?
++        } else {
++            String::new()
++        };
++        if parsed.checksum.is_some_and(|want| want != checksum) {
++            return Err(Error::BadSession(
++                "checksum mismatch: the session file was modified, truncated or corrupted".into(),
++            ));
++        }
++        let mut m = Self::new(parsed.policy).map_err(|e| {
++            if audit_path.is_some() {
++                Error::BadSession(e.to_string())
++            } else {
++                e
+             }
+-        }
+-        let mut m = Self::new(parsed.policy)?;
++        })?;
+         for (i, op) in parsed.ops.into_iter().enumerate() {
+             m.apply(op).map_err(|e| {
+                 Error::BadSession(format!("operation {i} was rejected ({})", e.code()))
+             })?;
+         }
++        if let Some(path) = audit_path {
++            let sink = Self::open_audit_file(path)?;
++            m.store
++                .audit_session_load(sink, checksum, m.journal.len(), verified)?;
++        }
+         Ok(m)
+     }
+ }
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/engine/store.rs b/nutcracker-engine-src/crates/application/context-manager/src/engine/store.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/engine/store.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/engine/store.rs
+@@ -1,7 +1,11 @@
+ use super::{Slot, VersionInfo};
+ use crate::error::Error;
+-use context_application::ports::{
+-    ContextReadRepository, IdempotencyOutcome, RepoError, UnitOfWork,
++use context_application::{
++    clock::{Clock, SystemClock},
++    ports::{
++        AuditSink, AuditSinkError, ContextReadRepository, DurableAuditRecord, IdempotencyOutcome,
++        RepoError, UnitOfWork,
++    },
+ };
+ use context_domain::{
+     digest::DigestBuilder,
+@@ -13,11 +17,13 @@
+     version::ContextVersion,
+ };
+ use context_memory::MemoryRepository;
++use std::sync::Arc;
+ 
+ pub(super) struct EntryStore {
+     repo: MemoryRepository,
+     actor: Actor,
+     scope: ContextScope,
++    audit_open: bool,
+ }
+ 
+ fn map_repo(e: RepoError) -> Error {
+@@ -42,8 +48,16 @@
+         .to_hex()
+ }
+ 
++struct ClosedAudit;
++
++impl AuditSink for ClosedAudit {
++    fn append(&self, _: &DurableAuditRecord) -> Result<(), AuditSinkError> {
++        Err(AuditSinkError::Unavailable)
++    }
++}
++
+ impl EntryStore {
+-    pub(super) fn new(repo: MemoryRepository) -> Result<Self, Error> {
++    pub(super) fn new() -> Result<Self, Error> {
+         let tenant = TenantId::new();
+         // The engine is the only caller of the store and acts as its own service principal.
+         // This identity is never exposed through any public API.
+@@ -51,7 +65,59 @@
+             .map_err(|_| Error::Storage("actor"))?;
+         let scope = ContextScope::try_new(tenant, "local", "session", "default", None)
+             .map_err(|_| Error::Storage("scope"))?;
+-        Ok(Self { repo, actor, scope })
++        Ok(Self {
++            repo: MemoryRepository::new(),
++            actor,
++            scope,
++            audit_open: false,
++        })
++    }
++
++    pub(super) fn attach_audit(&mut self, sink: Arc<dyn AuditSink>) {
++        self.repo = std::mem::take(&mut self.repo).with_audit_sink(sink);
++        self.audit_open = true;
++    }
++
++    pub(super) fn close_audit(&mut self) {
++        if self.audit_open {
++            self.repo = std::mem::take(&mut self.repo).with_audit_sink(Arc::new(ClosedAudit));
++            self.audit_open = false;
++        }
++    }
++
++    pub(super) fn audit_session_load(
++        &mut self,
++        sink: Arc<dyn AuditSink>,
++        checksum: String,
++        op_count: usize,
++        verified: bool,
++    ) -> Result<(), Error> {
++        let request_digest = DigestBuilder::new("context.session_loaded")
++            .field(checksum.as_bytes())
++            .u64(op_count as u64)
++            .finish()
++            .to_hex();
++        let kind = if verified {
++            "context.session_loaded"
++        } else {
++            "context.session_loaded_unverified"
++        };
++        sink.append(&DurableAuditRecord {
++            event_id: ContextEventId::new().to_string(),
++            tenant_id: self.actor.authenticated_tenant().to_string(),
++            principal_id: self.actor.principal_id().to_owned(),
++            kind: kind.into(),
++            subject_id: checksum,
++            occurred_at_ms: SystemClock.now_ms(),
++            idempotency_key: "session-load".into(),
++            request_digest,
++        })
++        .map_err(|e| match e {
++            AuditSinkError::Uncertain => Error::AuditUncertain,
++            AuditSinkError::Unavailable | AuditSinkError::Rejected => Error::AuditUnavailable,
++        })?;
++        self.attach_audit(sink);
++        Ok(())
+     }
+ 
+     /// Store a brand-new entry (item + first version + head + audit event) atomically.
+diff --git a/nutcracker-engine-src/crates/application/context-manager/src/error.rs b/nutcracker-engine-src/crates/application/context-manager/src/error.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/src/error.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/src/error.rs
+@@ -31,7 +31,7 @@
+     Integrity,
+     #[error("durable audit is unavailable, so the change was not applied")]
+     AuditUnavailable,
+-    #[error("the change was not applied, but the audit file may already record it; save the session, close this engine and reopen the audit store for reconciliation")]
++    #[error("the change was not applied, but the audit file may already record it; if you have an open engine, save the session and call close_audit(); check the storage and reload with the same audit path to reconcile")]
+     AuditUncertain,
+     #[error("storage error ({0})")]
+     Storage(&'static str),
+diff --git a/nutcracker-engine-src/crates/application/context-manager/tests/manager.rs b/nutcracker-engine-src/crates/application/context-manager/tests/manager.rs
+--- a/nutcracker-engine-src/crates/application/context-manager/tests/manager.rs
++++ b/nutcracker-engine-src/crates/application/context-manager/tests/manager.rs
+@@ -1685,3 +1685,203 @@
+         view_fixture
+     );
+ }
++
++#[cfg(unix)]
++mod audited_reload {
++    use super::*;
++    use serde_json::Value;
++    use std::{
++        fs,
++        path::{Path, PathBuf},
++    };
++
++    struct AuditPath(PathBuf);
++
++    impl AuditPath {
++        fn new(case: &str) -> Self {
++            let dir = std::env::temp_dir().join(format!("cm-audit-{case}-{}", std::process::id()));
++            fs::create_dir(&dir).unwrap();
++            Self(dir.join("audit.json"))
++        }
++
++        fn events(&self) -> Vec<Value> {
++            let data = fs::read_to_string(&self.0).unwrap();
++            let (_, body) = data.split_once('\n').unwrap();
++            let snapshot: Value = serde_json::from_str(body).unwrap();
++            snapshot["audit"]
++                .as_object()
++                .unwrap()
++                .values()
++                .cloned()
++                .collect()
++        }
++    }
++
++    impl AsRef<Path> for AuditPath {
++        fn as_ref(&self) -> &Path {
++            &self.0
++        }
++    }
++
++    impl Drop for AuditPath {
++        fn drop(&mut self) {
++            let _ = fs::remove_dir_all(self.0.parent().unwrap());
++        }
++    }
++
++    fn session() -> String {
++        let mut engine = eng(1000);
++        let id = engine.add(msg(Role::User, "original", 5)).unwrap();
++        engine
++            .correct(id, "historical correction".into(), None)
++            .unwrap();
++        engine.save().unwrap()
++    }
++
++    #[test]
++    fn cm_audit_03_loaded_engine_audits_later_changes() {
++        let path = AuditPath::new("later-changes");
++        let mut engine = ContextManager::load_with_audit_file(&session(), &path).unwrap();
++        let id = engine.add(msg(Role::User, "new entry", 5)).unwrap();
++        assert_eq!(id, 2);
++        engine.correct(1, "new correction".into(), None).unwrap();
++        engine
++            .compact(vec![1, id], "summary".into(), None, 0)
++            .unwrap();
++        drop(engine);
++        let events = path.events();
++        let mut kinds: Vec<_> = events
++            .iter()
++            .map(|event| event["kind"].as_str().unwrap())
++            .collect();
++        kinds.sort_unstable();
++        assert_eq!(
++            kinds,
++            [
++                "context.correct",
++                "context.create",
++                "context.create",
++                "context.session_loaded"
++            ]
++        );
++    }
++
++    #[test]
++    fn cm_audit_04_replay_is_not_recorded_as_new_changes() {
++        let path = AuditPath::new("replay");
++        let engine = ContextManager::load_with_audit_file(&session(), &path).unwrap();
++        assert_eq!(engine.restore(1).unwrap(), "historical correction");
++        drop(engine);
++        let events = path.events();
++        assert_eq!(events.len(), 1);
++        assert_eq!(events[0]["kind"], "context.session_loaded");
++    }
++
++    #[test]
++    fn cm_audit_05_session_loaded_record_binds_the_checksum() {
++        let path = AuditPath::new("checksum");
++        let data = session();
++        drop(ContextManager::load_with_audit_file(&data, &path).unwrap());
++        let mut parsed: Value = serde_json::from_str(&data).unwrap();
++        let checksum = parsed.as_object_mut().unwrap().remove("checksum").unwrap();
++        drop(ContextManager::load_with_audit_file(&parsed.to_string(), &path).unwrap());
++        let events = path.events();
++        assert_eq!(events.len(), 2);
++        assert!(events.iter().all(|event| event["subject_id"] == checksum
++            && event["correlation_id"] == "session-load"
++            && event["principal_id"] == "engine"));
++        assert!(events
++            .iter()
++            .any(|event| event["kind"] == "context.session_loaded"));
++        assert!(events
++            .iter()
++            .any(|event| event["kind"] == "context.session_loaded_unverified"));
++    }
++
++    #[test]
++    fn cm_audit_06_bad_session_never_touches_the_audit_file() {
++        let path = AuditPath::new("bad-session");
++        let mut parsed: Value = serde_json::from_str(&session()).unwrap();
++        let ops = parsed["ops"].as_array_mut().unwrap();
++        ops.remove(0);
++        let tampered = parsed.to_string();
++        parsed.as_object_mut().unwrap().remove("checksum");
++        for data in ["{", &tampered, &parsed.to_string()] {
++            assert_eq!(
++                ContextManager::load_with_audit_file(data, &path)
++                    .unwrap_err()
++                    .code(),
++                "BAD_SESSION"
++            );
++            assert_eq!(fs::read_dir(path.0.parent().unwrap()).unwrap().count(), 0);
++        }
++    }
++
++    #[test]
++    fn cm_audit_07_load_fails_closed_when_the_audit_file_cannot_open() {
++        let path = AuditPath::new("open-fails");
++        let data = session();
++        let owner = ContextManager::with_audit_file(pol(100), &path).unwrap();
++        let assert_storage = |path: &Path| {
++            assert_eq!(
++                ContextManager::load_with_audit_file(&data, path)
++                    .unwrap_err()
++                    .code(),
++                "STORAGE"
++            );
++        };
++        assert_storage(&path.0);
++        drop(owner);
++        fs::write(&path.0, "corrupt").unwrap();
++        assert_storage(&path.0);
++        assert_storage(&path.0.with_extension("ctxlock"));
++    }
++
++    #[test]
++    fn cm_audit_09_plain_load_stays_unaudited() {
++        let path = AuditPath::new("plain");
++        let data = session();
++        let _owner = ContextManager::load_with_audit_file(&data, &path).unwrap();
++        let before = fs::read(&path.0).unwrap();
++        let mut engine = ContextManager::load(&data).unwrap();
++        engine.close_audit();
++        engine.add(msg(Role::User, "unaudited", 5)).unwrap();
++        assert_eq!(fs::read(&path.0).unwrap(), before);
++    }
++
++    #[test]
++    fn cm_audit_10_close_audit_releases_the_lock_and_fails_closed() {
++        let path = AuditPath::new("close");
++        let mut engine = ContextManager::with_audit_file(pol(100), &path).unwrap();
++        let id = engine.add(msg(Role::User, "original", 5)).unwrap();
++        engine.close_audit();
++        engine.close_audit();
++        let _reloaded =
++            ContextManager::load_with_audit_file(&engine.save().unwrap(), &path).unwrap();
++        assert_eq!(engine.restore(id).unwrap(), "original");
++        assert_eq!(ids(&engine.build().unwrap()), [id]);
++        assert_eq!(
++            engine
++                .add(msg(Role::User, "rejected", 5))
++                .unwrap_err()
++                .code(),
++            "AUDIT_UNAVAILABLE"
++        );
++        assert_eq!(engine.len(), 1);
++    }
++
++    #[test]
++    fn cm_audit_11_two_reloads_append_to_one_history() {
++        let path = AuditPath::new("two-reloads");
++        let data = session();
++        for _ in 0..2 {
++            drop(ContextManager::load_with_audit_file(&data, &path).unwrap());
++        }
++        let events = path.events();
++        assert_eq!(events.len(), 2);
++        assert_ne!(events[0]["tenant_id"], events[1]["tenant_id"]);
++        assert!(events
++            .iter()
++            .all(|event| event["kind"] == "context.session_loaded"));
++    }
++}
+diff --git a/nutcracker-engine-src/crates/interfaces/context-python/src/lib.rs b/nutcracker-engine-src/crates/interfaces/context-python/src/lib.rs
+--- a/nutcracker-engine-src/crates/interfaces/context-python/src/lib.rs
++++ b/nutcracker-engine-src/crates/interfaces/context-python/src/lib.rs
+@@ -193,9 +193,13 @@
+     }
+ 
+     #[staticmethod]
+-    fn load(py: Python<'_>, session_json: &str) -> PyResult<Self> {
++    #[pyo3(signature = (session_json, audit_path=None))]
++    fn load(py: Python<'_>, session_json: &str, audit_path: Option<&str>) -> PyResult<Self> {
+         let m = py
+-            .detach(|| ContextManager::load(session_json))
++            .detach(|| match audit_path {
++                Some(path) => ContextManager::load_with_audit_file(session_json, path),
++                None => ContextManager::load(session_json),
++            })
+             .map_err(err)?;
+         Ok(Self {
+             inner: Mutex::new(m),
+@@ -417,6 +421,13 @@
+             .map_err(|e| core_err("INVALID_POLICY", e.to_string()))?;
+         self.with(py, |m| m.set_policy(p))
+     }
++    fn close_audit(&self, py: Python<'_>) -> PyResult<()> {
++        self.with(py, |m| {
++            m.close_audit();
++            Ok(())
++        })
++    }
++
+     fn save(&self, py: Python<'_>) -> PyResult<String> {
+         self.with(py, |m| m.save())
+     }
+diff --git a/nutcracker-engine-src/docs/contracts/security.md b/nutcracker-engine-src/docs/contracts/security.md
+--- a/nutcracker-engine-src/docs/contracts/security.md
++++ b/nutcracker-engine-src/docs/contracts/security.md
+@@ -23,10 +23,21 @@
+ * **Uncertain audit commits.** A directory sync failure after replacement returns
+   `AUDIT_UNCERTAIN` (`AuditUncertainError` in Python). The context change is not published.
+   All clones block audit mutations and serve reads from the last confirmed snapshot.
+-  Save the session if needed, close all owners and reopen the audit store to reconcile from
+-  the snapshot on disk. A successful reopen after an actual I/O error cannot prove
+-  power-loss durability. Check the underlying storage. Session loading currently does
+-  not reattach file-backed audit.
++  Save the session, call `close_audit()` to release the file lock and check the storage.
++  Reload with the same audit path to reconcile from the snapshot on disk. A successful
++  reopen after an actual I/O error cannot prove power-loss durability. The closed engine
++  still supports reads, builds and saves. Its audited content writes return `AUDIT_UNAVAILABLE`.
++* **Audited reload.** Audit configuration is not saved. In Rust use `load_with_audit_file`.
++  In Python pass `audit_path` on each load, including async loads. The load validates and
++  replays the journal before opening the audit file. It records one `context.session_loaded`
++  event, or `context.session_loaded_unverified` for a session with no checksum. The subject
++  is the SHA-256 of the journal operations. It excludes the policy and detects accidental
++  corruption when a saved checksum is present. Anyone who edits the file can recompute it.
++  An unverified digest identifies the operations that were loaded. A reload creates fresh tenant
++  and repository item IDs. The audit file alone cannot link item IDs across reloads.
++  For Python recovery, use `data = ctx.save()`, then `ctx.close_audit()`, then
++  `ctx = NutCracker.load(data, audit_path=path)`. Pass any custom model, tokenizer,
++  token counter or embedder again.
+ * **Audit delivery.** A record captures the intent recorded before publication. An uncertain
+   operation or a crash may leave such a record for a change that never published.
+   These records remain eligible for delivery. Uncertain leases or acknowledgements can
+diff --git a/nutcracker-engine-src/python/nutcracker_ai/_engine/persistence.py b/nutcracker-engine-src/python/nutcracker_ai/_engine/persistence.py
+--- a/nutcracker-engine-src/python/nutcracker_ai/_engine/persistence.py
++++ b/nutcracker-engine-src/python/nutcracker_ai/_engine/persistence.py
+@@ -34,7 +34,10 @@
+     return None
+ 
+ 
+-def load_session(source: Union[str, os.PathLike[str]]) -> tuple[_core.Core, Policy]:
++def load_session(
++    source: Union[str, os.PathLike[str]],
++    audit_path: Optional[Union[str, os.PathLike[str]]] = None,
++) -> tuple[_core.Core, Policy]:
+     text = str(source)
+     if not text.lstrip().startswith("{"):
+         try:
+@@ -42,6 +45,7 @@
+                 text = f.read()
+         except UnicodeDecodeError:
+             raise BadSessionError("BAD_SESSION", "the session file is not valid UTF-8 text; it is corrupt or not a session") from None
+-    loaded = _call(_core.Core.load, text)
++    path = None if audit_path is None else os.fspath(audit_path)
++    loaded = _call(_core.Core.load, text, path)
+     policy = Policy.from_dict(json.loads(_call(loaded.policy)))
+     return loaded, policy
+diff --git a/nutcracker-engine-src/python/nutcracker_ai/aio.py b/nutcracker-engine-src/python/nutcracker_ai/aio.py
+--- a/nutcracker-engine-src/python/nutcracker_ai/aio.py
++++ b/nutcracker-engine-src/python/nutcracker_ai/aio.py
+@@ -113,6 +113,7 @@
+ 
+     @classmethod
+     async def load(cls, source: Union[str, "os.PathLike[str]"], **kwargs: Any) -> "AsyncNutCracker":
++        """Load a saved session. Pass ``audit_path`` again to resume file-backed audit."""
+         engine = await asyncio.to_thread(NutCracker.load, source, **kwargs)
+         self = cls.__new__(cls)
+         self._sync = engine
+diff --git a/nutcracker-engine-src/python/nutcracker_ai/engine.py b/nutcracker-engine-src/python/nutcracker_ai/engine.py
+--- a/nutcracker-engine-src/python/nutcracker_ai/engine.py
++++ b/nutcracker-engine-src/python/nutcracker_ai/engine.py
+@@ -620,6 +620,14 @@
+ 
+     # ------------------------------------------------------------------ persistence
+ 
++    def close_audit(self) -> None:
++        """Release the audit file lock and refuse further audited writes on this engine.
++
++        Reads, builds and saves remain available. Repeated calls and calls on an unaudited
++        engine have no effect.
++        """
++        _call(self._core.close_audit)
++
+     def save(self, path: Optional[Union[str, "os.PathLike[str]"]] = None) -> Optional[str]:
+         """Serialize the whole session (it contains your text). Writes to ``path`` or returns JSON."""
+         return save_session(self._core, path)
+@@ -633,11 +641,16 @@
+         token_counter: Optional[TokenCounter] = None,
+         tokenizer: Optional[str] = "auto",
+         embedder: Optional[Callable[[list[str]], Sequence[Sequence[float]]]] = None,
++        audit_path: Optional[Union[str, "os.PathLike[str]"]] = None,
+     ) -> "NutCracker":
+         """Load a session from a file path or from JSON returned by ``save()``.
+ 
+-        Vectors are not saved: pass ``embedder`` again and they are rebuilt lazily on the first search."""
+-        loaded, policy = load_session(source)
++        Pass ``embedder`` again to rebuild vectors lazily on the first search.
++        Audit configuration is not saved. Pass ``audit_path`` on every load that should
++        record the load and subsequent content changes. File-backed audit requires a
++        local Unix filesystem.
++        """
++        loaded, policy = load_session(source, audit_path)
+         self = cls(model=model, policy=policy, token_counter=token_counter, tokenizer=tokenizer, embedder=embedder)
+         self._core = loaded
+         return self
+diff --git a/nutcracker-engine-src/python/tests/test_engine.py b/nutcracker-engine-src/python/tests/test_engine.py
+--- a/nutcracker-engine-src/python/tests/test_engine.py
++++ b/nutcracker-engine-src/python/tests/test_engine.py
+@@ -302,3 +302,58 @@
+     [t.start() for t in ts]; [t.join() for t in ts]
+     assert len(ctx) == 200
+     assert len({e.id for e in ctx.entries()}) == 200
++
++
++@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
++@pytest.mark.parametrize("use_path", [False, True])
++def test_load_with_audit_path_audits_later_changes(tmp_path, use_path):
++    path = tmp_path / "audit.json"
++    original = engine(audit_path=path)
++    first = original.user("historical entry")
++    source = tmp_path / "session.json" if use_path else original.save()
++    if use_path:
++        original.save(source)
++    original.close_audit()
++
++    def kinds():
++        snapshot = json.loads(path.read_text(encoding="utf-8").split("\n", 1)[1])
++        return sorted(event["kind"] for event in snapshot["audit"].values())
++
++    loaded = NutCracker.load(source, audit_path=path)
++    assert kinds() == ["context.create", "context.session_loaded"]
++    second = loaded.user("later entry")
++    loaded.correct(first, "corrected entry")
++    loaded.compact([first, second], "summary")
++    loaded.close_audit()
++    assert kinds() == [
++        "context.correct", "context.create", "context.create", "context.create",
++        "context.session_loaded",
++    ]
++
++
++@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
++def test_load_with_locked_audit_path_raises(tmp_path):
++    path = tmp_path / "audit.json"
++    ctx = engine(audit_path=path)
++    with pytest.raises(ck.StorageError, match="could not open the audit file"):
++        NutCracker.load(ctx.save(), audit_path=path)
++
++
++@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
++def test_close_audit_allows_reload_while_a_view_is_alive(tmp_path):
++    path = tmp_path / "audit.json"
++    ctx = engine(audit_path=path)
++    entry_id = ctx.user("original")
++    view = ctx.build()
++    data = ctx.save()
++    ctx.close_audit()
++    ctx.close_audit()
++    loaded = NutCracker.load(data, audit_path=path)
++
++    with pytest.raises(ck.AuditUnavailableError):
++        ctx.user("refused")
++    assert view.messages == [{"role": "user", "content": "original"}]
++    assert ctx.restore(entry_id) == "original"
++    assert ctx.build().messages == view.messages
++    assert ctx.save() == data
++    assert loaded.user("resumed") == entry_id + 1
+diff --git a/nutcracker-engine-src/python/tests/test_nutcracker.py b/nutcracker-engine-src/python/tests/test_nutcracker.py
+--- a/nutcracker-engine-src/python/tests/test_nutcracker.py
++++ b/nutcracker-engine-src/python/tests/test_nutcracker.py
+@@ -292,3 +292,23 @@
+     assert len(ids) == 3
+     assert [e.reason for e in v.excluded] == ["DUPLICATE"]
+     assert "[source: a.md]" in v.items[0].content and "other" in v.items[0].content
++
++
++@pytest.mark.skipif(os.name != "posix", reason="file-backed audit requires a Unix target")
++def test_async_load_forwards_audit_path(tmp_path):
++    import json
++
++    path = tmp_path / "audit.json"
++
++    async def main():
++        original = NutCracker()
++        original.user("historical entry")
++        loaded = await AsyncNutCracker.load(original.save(), audit_path=path)
++        loaded.user("later entry")
++        loaded.close_audit()
++
++    asyncio.run(main())
++    snapshot = json.loads(path.read_text(encoding="utf-8").split("\n", 1)[1])
++    assert sorted(event["kind"] for event in snapshot["audit"].values()) == [
++        "context.create", "context.session_loaded",
++    ]
