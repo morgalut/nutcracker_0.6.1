@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nc_ledger as ledger  # noqa: E402
 import nc_store as store  # noqa: E402
 
+<<<<<<< HEAD
 
 def engine_python() -> str | None:
     """The interpreter that has the engine, in scripts/run.sh's order: NUTCRACKER_PYTHON, then the setup venv."""
@@ -51,15 +52,22 @@ def relaunch_with_engine() -> None:
     except OSError:
         return  # broken venv: serve anyway; tool calls report the missing engine
 
+=======
+>>>>>>> release/plugin-v0.7.0
 def _plugin_version() -> str:
     try:
         manifest = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".claude-plugin", "plugin.json")
         with open(manifest, encoding="utf-8") as f:
+<<<<<<< HEAD
             return str(json.load(f)["version"])
+=======
+            return str(json.load(f).get("version") or "unknown")
+>>>>>>> release/plugin-v0.7.0
     except Exception:
         return "unknown"
 
 
+<<<<<<< HEAD
 SERVER_INFO = {"name": "nutcracker", "version": _plugin_version()}
 # Sent once at initialize; Claude Code adds it to the system prompt, so Claude knows what the plugin does
 # even when the user asks about it before any output was shortened.
@@ -75,6 +83,9 @@ INSTRUCTIONS = (
     "skill's wrapper are captured; other tool outputs are not intercepted. Dollar values are reference estimates, "
     "not measured bill savings. Set NUTCRACKER_DISABLE=1 to turn capture off."
 )
+=======
+SERVER_INFO = {"name": "nutcracker", "version": _plugin_version()}  # one source of truth: plugin.json
+>>>>>>> release/plugin-v0.7.0
 DEFAULT_PROTOCOL = "2025-06-18"
 DEFAULT_MAX_CHARS = 20_000
 
@@ -197,11 +208,15 @@ def search_context(args: dict) -> str:
     ctx = engine_for(path)
     hits = ctx.search(args["query"], int(args.get("limit") or 5))
     prefix = path.stem[:8]
-    rows = []
+    rows, seen = [], set()
     for h in hits:
         if h.kind != "tool_result":
             continue
-        rows.append(f"nc:{prefix}:{h.id}  [{h.tool_name}]  {h.snippet[:200]}")
+        eid = store.owner_id(path, h.id)  # a hit in part 3 of a split output names the whole output
+        if eid in seen:
+            continue
+        seen.add(eid)
+        rows.append(f"nc:{prefix}:{eid}  [{h.tool_name}]  {h.snippet[:200]}")
     return "\n".join(rows) or "no matches"
 
 

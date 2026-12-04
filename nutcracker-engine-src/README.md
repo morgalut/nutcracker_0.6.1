@@ -109,7 +109,7 @@ evidence = reading.evidence_json(view)                              # opt-in str
 ```
 All of it is optional; sessions saved by 0.3 load and build identical views. Measured on a LongMemEval-format set
 (10% budget, all evidence in view): recency 9%, `build(task=)` 36%, + search keys 70% (simulated extractor). See
-`docs/implementation/REVISION_9.md` and `evals/longmemeval/`.
+`evals/longmemeval/` (the REVISION_9 write-up is in git history).
 
 ## Model profiles ("AI characterization")
 

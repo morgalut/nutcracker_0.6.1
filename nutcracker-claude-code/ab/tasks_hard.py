@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ab.tasks import COMMON, Task, _hash_tree, _py, _w  # noqa: F401
+from ab.tasks import COMMON, Task, _hash_tree, _py, _w, sealed  # noqa: F401
 
 # ------------------------------------------------------------------------------------------- shared generators
 LINT_PY = r'''
@@ -355,6 +355,6 @@ def _h4_solve(root: Path) -> None:
 HARD_TASKS: dict[str, Task] = {
     "lint_loop": Task("lint_loop", H1_PROMPT, _h1_setup, _lint_check, _lint_solve, True, ("lint.py",)),
     "multi_failure": Task("multi_failure", H2_PROMPT, _h2_setup, _calc_check, _calc_solve, True, ("run_tests.py",)),
-    "incident_3svc": Task("incident_3svc", H3_PROMPT, _h3_setup, _h3_check, _h3_solve, True, ("tools/logs.py", "payments")),
+    "incident_3svc": Task("incident_3svc", H3_PROMPT, sealed(_h3_setup, "tools/logs.py", (("gateway",), ("checkout",), ("payments",))), _h3_check, _h3_solve, True, ("tools/logs.py", "payments")),
     "marathon": Task("marathon", H4_PROMPT, _h4_setup, _h4_check, _h4_solve, True, ("lint.py",)),
 }

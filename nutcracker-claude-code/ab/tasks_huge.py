@@ -10,7 +10,7 @@ import random
 import re
 from pathlib import Path
 
-from ab.tasks import Task, _py, _w
+from ab.tasks import Task, _py, _w, sealed
 
 COMMON_NOTE = ""  # prompts get ab.tasks.COMMON appended by prompt_for()
 
@@ -126,6 +126,6 @@ def _h2_solve(root: Path) -> None:
 
 
 HUGE_TASKS: dict[str, Task] = {
-    "huge_incident": Task("huge_incident", H1_PROMPT, _h1_setup, _h1_check, _h1_solve, True, ("tools/fetch_logs.py",)),
-    "huge_inventory": Task("huge_inventory", H2_PROMPT, _h2_setup, _h2_check, _h2_solve, True, ("tools/export_inventory.py",)),
+    "huge_incident": Task("huge_incident", H1_PROMPT, sealed(_h1_setup, "tools/fetch_logs.py"), _h1_check, _h1_solve, True, ("tools/fetch_logs.py",)),
+    "huge_inventory": Task("huge_inventory", H2_PROMPT, sealed(_h2_setup, "tools/export_inventory.py"), _h2_check, _h2_solve, True, ("tools/export_inventory.py",)),
 }

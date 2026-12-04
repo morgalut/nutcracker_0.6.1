@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
-"""Claude Code hook: PostToolUse (shrink large tool output) and SessionStart (prune old sessions).
+"""Claude Code hook for the Nutcracker plugin. One script, dispatched on the hook event:
+
+  PreToolUse (Bash)  wrap the command so its output is stored and summarized BEFORE Claude Code sees it (the main
+                     mechanism: Claude Code's own 2 KB preview of large output wins over PostToolUse replacement)
+  PostToolUse        shrink large output of other tools (Grep, Glob, WebFetch, WebSearch, MCP tools)
+  SessionStart       prune old sessions; tell the user when the engine is not installed
+  --emit             called by a wrapped command to print its gist (or its output, when small)
 
 Contract: this script must never break Claude Code. Any problem -> exit 0 with no output,
 which leaves the original tool output untouched. Output is replaced ONLY after the full
