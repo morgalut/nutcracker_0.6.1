@@ -1,6 +1,7 @@
 """End-to-end tests: run the hook and the MCP server as Claude Code would (subprocesses, JSON on stdio)."""
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -221,9 +222,11 @@ def test_disabled_wrapper_still_prints_output(env, tmp_path):
     assert r.stdout.strip() == "y" * 50000
 
 
-def test_rerun_of_same_command_returns_delta(env, tmp_path):
+@pytest.mark.parametrize("count_format", ["%s", "%8s"])
+def test_rerun_of_same_command_returns_delta(env, tmp_path, count_format):
     (tmp_path / "issues.txt").write_text("\n".join(f"src/m{i}.py:{i}: W001 unused variable tmp_{i} in function body" for i in range(600)) + "\n")
-    cmd = PY + " -c \"print(open('issues.txt').read(), end='')\"; echo \"found $(wc -l < issues.txt) issues\""
+    cmd = (PY + " -c \"print(open('issues.txt').read(), end='')\"; "
+           + "printf 'found " + count_format + " issues\\n' \"$(wc -l < issues.txt)\"")
     first = wrap(env, cmd, "toolu_d1")["hookSpecificOutput"]["updatedInput"]["command"]
     r1 = subprocess.run([BASH, "-c", first], cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", env=env).stdout
     assert "This is a GIST" in r1
@@ -233,7 +236,8 @@ def test_rerun_of_same_command_returns_delta(env, tmp_path):
     r2 = subprocess.run([BASH, "-c", second], cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", env=env).stdout
     assert "compared with the previous run" in r2
     assert "50 lines gone" in r2 or "51 lines gone" in r2
-    assert "+ src/new.py:1: E999 syntax error" in r2 and "found 551 issues" in r2
+    assert "+ src/new.py:1: E999 syntax error" in r2
+    assert re.search(r"found\s+551 issues", r2)  # BSD wc pads its count; preserve the real tool output.
     assert len(r2) < 4000
 
 

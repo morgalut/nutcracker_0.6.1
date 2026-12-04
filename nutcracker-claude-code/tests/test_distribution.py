@@ -8,6 +8,7 @@ import subprocess
 import sys
 import venv
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 
@@ -132,11 +133,18 @@ def test_installer_configures_both_clients_and_keeps_paths_with_spaces(tmp_path,
 
 @pytest.mark.parametrize("filename", ["../outside", "/absolute", "nutcracker-claude-code/../../escape",
                                           "nutcracker-claude-code/C:/escape", "nutcracker-claude-code\\escape"])
-def test_download_rejects_archive_paths_outside_plugin(tmp_path, monkeypatch, filename):
+@pytest.mark.parametrize("normalize_backslashes", [False, True])
+def test_download_rejects_archive_paths_outside_plugin(tmp_path, monkeypatch, filename, normalize_backslashes):
     installer = load_module("archive_installer", PLUGIN.parent / "install.py")
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as output:
-        output.writestr(filename, "bad")
+        # Passing a string would normalize backslashes before writing on Windows.
+        entry = zipfile.ZipInfo()
+        entry.filename = filename
+        output.writestr(entry, "bad")
+    if normalize_backslashes:
+        # Exercise Windows ZipInfo parsing even when this regression test runs on POSIX.
+        monkeypatch.setattr(installer.zipfile, "os", SimpleNamespace(**{**vars(os), "sep": "\\"}))
     monkeypatch.setattr(installer, "get_json", lambda url: {"tag_name": "plugin-v1.0.0", "assets": [{
         "name": "nutcracker-claude-code-1.0.0.zip",
         "browser_download_url": f"https://github.com/{installer.REPOSITORY}/releases/download/plugin-v1.0.0/plugin.zip"}]})

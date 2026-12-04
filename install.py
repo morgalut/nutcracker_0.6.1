@@ -51,10 +51,12 @@ def download_plugin(home: Path, version: str | None) -> Path:
     directory = Path(tempfile.mkdtemp(prefix=f"plugin-{version}-", dir=releases_home))
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
         for item in archive.infolist():
-            path = PurePosixPath(item.filename)
-            if (path.is_absolute() or ".." in path.parts or "\\" in item.filename
-                    or ":" in item.filename or path.parts[:1] != ("nutcracker-claude-code",)):
-                raise ValueError(f"Unexpected archive path: {item.filename}")
+            # ZipInfo.filename normalizes backslashes on Windows. Validate the raw archive name.
+            name = item.orig_filename
+            path = PurePosixPath(name)
+            if (path.is_absolute() or ".." in path.parts or "\\" in name
+                    or ":" in name or path.parts[:1] != ("nutcracker-claude-code",)):
+                raise ValueError(f"Unexpected archive path: {name}")
         archive.extractall(directory)
     plugin = directory / "nutcracker-claude-code"
     manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
