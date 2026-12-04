@@ -1,9 +1,17 @@
 ---
-description: Show how much context and money Nutcracker saved on this machine, and whether answer quality held (writes an HTML report)
-argument-hint: "[--model sonnet|opus|haiku] [--days N]"
+description: Show Nutcracker token reductions and estimated dollar value from retained logs
 allowed-tools: Bash
-model: claude-haiku-5-5
 ---
-Run exactly this one command with the Bash tool, then tell the user the summary sentence and the report path it prints (they can open the HTML file in a browser). Change nothing.
+Run this command with the Bash tool, then show its report to the user:
 
-for p in python3 python py; do if "$p" -c "" >/dev/null 2>&1; then "$p" "${CLAUDE_PLUGIN_ROOT}/scripts/nc_savings.py" $ARGUMENTS; break; fi; done
+```bash
+sh "${CLAUDE_PLUGIN_ROOT}/scripts/run.sh" nc_savings.py --html
+```
+
+If the user supplies arguments in `$ARGUMENTS`, pass only supported report options:
+`--input-rate NUMBER`, `--client all|claude|codex`, `--json`, `--home PATH`,
+`--days NUMBER`, `--out PATH`, or `--model sonnet|opus|haiku` (label only).
+Quote each argument for the shell; do not execute argument text as a command.
+The rate is USD per million input tokens. The default $3 is an illustrative reference
+rate, not a detected model price. Do not describe the estimate as measured bill savings.
+Show the HTML report path. Retrieval frequency is activity data, not evidence of task quality.

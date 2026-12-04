@@ -10,8 +10,8 @@ with `[nutcracker]`, the first lines, the error lines and the last lines, plus a
 Read, Edit and Write output is never shortened, and outputs under ~4,000 tokens (`NUTCRACKER_MIN_TOKENS`) pass through unchanged.
 When the same command runs again, Claude sees only what changed since the previous run.
 
-Nothing is lost and nothing is sent anywhere: the full text stays in `NUTCRACKER_HOME` (default `~/.nutcracker`)
-and is pruned after 7 days.
+The full text stays in `NUTCRACKER_HOME` (default `~/.nutcracker`) until stored-output cleanup (7 days by default).
+The persistent `savings.jsonl` ledger retains only sizes, timestamps, refs, and tool/session metadata.
 
 ## Getting the full output back
 
@@ -29,7 +29,7 @@ Re-running a cheap command piped through `grep`/`tail` also works.
 |---|---|
 | `/nutcracker:setup` | One-time: installs the engine (`nutcracker-ai`) into `~/.nutcracker/venv`. Restart Claude Code afterwards. |
 | `/nutcracker:doctor` | Changes nothing; reports plugin version, which Python the hooks use, and whether the engine imports. |
-| `/nutcracker:savings [--model sonnet\|opus\|haiku]` | How much context and money Nutcracker saved, plus a quality check (how often Claude needed the full output). Writes `~/.nutcracker/savings-report.html`. |
+| `/nutcracker:savings [--input-rate NUMBER] [--days N]` | Recorded output reductions and an estimated USD input-token value; writes `~/.nutcracker/savings-report.html`. Retrieval activity is shown separately. |
 | `/nutcracker:quick <request>` | Runs a routine request (fix a failing test, find an error in logs) on Haiku, which is cheaper. |
 
 ## Install and update
@@ -40,7 +40,9 @@ Re-running a cheap command piped through `grep`/`tail` also works.
 /nutcracker:setup
 ```
 
-Update with `claude plugin marketplace update nutcracker`. Needs Python 3.10+. The plugin is copied into Claude
+Update with `claude plugin marketplace update nutcracker`, then `claude plugin update nutcracker@nutcracker`,
+run setup and restart the client. For the one-command installer, rerun that installer instead; it uses the
+`nutcracker-download` marketplace. Needs Python 3.10+. The plugin is copied into Claude
 Code's plugin cache, so it does not need a checkout of this repository on the machine.
 
 ## Troubleshooting
@@ -49,16 +51,26 @@ Start with `/nutcracker:doctor`; its last line says OK or names the problem.
 
 - **"engine ... is not installed"** at session start, or doctor says PROBLEM: run `/nutcracker:setup`, then restart
   Claude Code (or `/mcp` to reconnect). Without the engine the plugin does nothing; tool output is left as it was.
-- **Setup fails on macOS, Windows or Linux ARM**: the engine wheel bundled with the plugin is Linux x86_64 only, and
-  setup otherwise needs `nutcracker-ai` from PyPI. Build it from source: install Rust, then in a clone of the repository
-  run `pip install maturin && maturin build --release` in `nutcracker-engine-src`, and
-  `~/.nutcracker/venv/bin/python -m pip install target/wheels/nutcracker_ai-*.whl`
-  (on Windows `%USERPROFILE%\.nutcracker\venv\Scripts\python.exe`).
+- **Setup fails on macOS, Windows or Linux ARM**: setup tries bundled binary packages, PyPI, then the matching
+  GitHub plugin release. Public releases need to finish building before installation. Release archives contain
+  packages for Windows x64, macOS Intel/Apple Silicon, and glibc Linux x64/ARM64. Check network access or use
+  a native wheel from CI. A source checkout may contain only a Linux wheel; rebuilding from source needs Rust.
 - **Hooks use the wrong Python**: set `NUTCRACKER_PYTHON` to an interpreter that has the engine.
 - **The `nutcracker` MCP tools are missing**: run `/mcp` and check the `nutcracker` server. It starts as
   `${NUTCRACKER_PYTHON:-python3}`. On Windows, `/nutcracker:setup` sets `NUTCRACKER_PYTHON` for you: restart Claude Code
   from a new terminal afterwards.
 - **Windows**: install Git for Windows (Claude Code's Bash tool and this plugin's hooks run in Git Bash).
+
+## Reading savings reports
+
+The default $3 per million tokens is an illustrative reference rate, not a detected model price. Use the user's
+applicable `--input-rate` to value reductions. Dollar figures estimate one input pass and are not measured bill
+savings or a guaranteed lower bound: caching, client truncation, repeated turns, output costs, and task behavior
+can change the actual bill. Subscriptions do not receive cash refunds. A net reference estimate subtracts retrieval
+output and may be negative. How often output is reopened does not establish task quality.
+
+The size-only ledger survives full-output cleanup. Older history is limited to retained legacy logs; `--days N`
+uses file modification times for old records without timestamps. `--model` is accepted only as a label.
 
 ## Settings (environment variables)
 

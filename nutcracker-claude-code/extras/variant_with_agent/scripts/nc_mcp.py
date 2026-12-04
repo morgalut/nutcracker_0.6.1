@@ -10,6 +10,8 @@ import json
 import os
 import re
 import sys
+import time
+import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nc_ledger as ledger  # noqa: E402
@@ -68,7 +70,10 @@ INSTRUCTIONS = (
     "are not shown, use grep_context(ref, pattern) or restore_context(ref, start_line, end_line); use search_context "
     "to find earlier stored output. Nothing is lost and nothing leaves the machine. Read/Edit/Write output is never "
     "shortened. User commands: /nutcracker:setup (one-time engine install), /nutcracker:doctor (diagnose), "
-    "/nutcracker:savings (how much context and money it saved), /nutcracker:quick (run a routine request on Haiku). Set NUTCRACKER_DISABLE=1 to turn it off."
+    "/nutcracker:savings (recorded output reductions and estimated input-token dollar value), "
+    "/nutcracker:quick (run a routine request on Haiku). In Codex, only commands run through the Nutcracker "
+    "skill's wrapper are captured; other tool outputs are not intercepted. Dollar values are reference estimates, "
+    "not measured bill savings. Set NUTCRACKER_DISABLE=1 to turn capture off."
 )
 DEFAULT_PROTOCOL = "2025-06-18"
 DEFAULT_MAX_CHARS = 20_000
@@ -207,8 +212,9 @@ def log_call(name: str, args: dict, out_chars: int, is_error: bool) -> None:
         path = store.parse_ref(ref)[0] if ref else store.latest_session()
         if path is None:
             return
-        row = {"tool": name, "ref": ref, "out_chars": out_chars, "error": is_error}
-        ledger.record({"event": "restore", "session": path.stem[:8], **row})
+        row = {"tool": name, "ref": ref, "out_chars": out_chars, "error": is_error,
+               "ts": int(time.time()), "event_id": uuid.uuid4().hex}
+        ledger.record({"event": "restore", "session": path.stem, **row})
         fd = os.open(path.with_suffix(".mcp.jsonl"), os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")

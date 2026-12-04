@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 def path() -> Path:
-    return Path(os.environ.get("NUTCRACKER_HOME", Path.home() / ".nutcracker")) / "savings.jsonl"
+    return Path(os.environ.get("NUTCRACKER_HOME", Path.home() / ".nutcracker")).expanduser() / "savings.jsonl"
 
 
 def record(row: dict) -> None:

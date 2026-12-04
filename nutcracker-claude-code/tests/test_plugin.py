@@ -1,6 +1,7 @@
 """End-to-end tests: run the hook and the MCP server as Claude Code would (subprocesses, JSON on stdio)."""
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -221,9 +222,11 @@ def test_disabled_wrapper_still_prints_output(env, tmp_path):
     assert r.stdout.strip() == "y" * 50000
 
 
-def test_rerun_of_same_command_returns_delta(env, tmp_path):
+@pytest.mark.parametrize("count_format", ["%s", "%8s"])
+def test_rerun_of_same_command_returns_delta(env, tmp_path, count_format):
     (tmp_path / "issues.txt").write_text("\n".join(f"src/m{i}.py:{i}: W001 unused variable tmp_{i} in function body" for i in range(600)) + "\n")
-    cmd = PY + " -c \"print(open('issues.txt').read(), end='')\"; echo \"found $(wc -l < issues.txt) issues\""
+    cmd = (PY + " -c \"print(open('issues.txt').read(), end='')\"; "
+           + "printf 'found " + count_format + " issues\\n' \"$(wc -l < issues.txt)\"")
     first = wrap(env, cmd, "toolu_d1")["hookSpecificOutput"]["updatedInput"]["command"]
     r1 = subprocess.run([BASH, "-c", first], cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", env=env).stdout
     assert "This is a GIST" in r1
@@ -233,7 +236,8 @@ def test_rerun_of_same_command_returns_delta(env, tmp_path):
     r2 = subprocess.run([BASH, "-c", second], cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", env=env).stdout
     assert "compared with the previous run" in r2
     assert "50 lines gone" in r2 or "51 lines gone" in r2
-    assert "+ src/new.py:1: E999 syntax error" in r2 and "found 551 issues" in r2
+    assert "+ src/new.py:1: E999 syntax error" in r2
+    assert re.search(r"found\s+551 issues", r2)  # BSD wc pads its count; preserve the real tool output.
     assert len(r2) < 4000
 
 
@@ -323,13 +327,17 @@ def test_no_bash_wrap_without_engine(env, monkeypatch):
 
 
 def test_setup_installs_engine_into_its_own_venv(tmp_path):
-    # Offline: installs from the wheel bundled in engine_patch/ (skipped where that wheel does not fit).
-    import platform
+    # CI adds a native wheel on every release platform. Local source copies may have only Linux's wheel.
+    from pip._vendor.packaging.tags import sys_tags
+    from pip._vendor.packaging.utils import parse_wheel_filename
 
-    if not (sys.platform == "linux" and platform.machine() == "x86_64"):
-        pytest.skip("bundled wheel is linux x86_64")
+    tags = set(sys_tags())
+    wheels = [w for w in (ROOT / "engine_patch").glob("nutcracker_ai-*.whl")
+              if parse_wheel_filename(w.name)[3] & tags]
+    if not wheels:
+        pytest.skip("no bundled wheel for this platform")
     # A same-version engine visible to the launcher must not satisfy pip in the new venv.
-    wheel = next((ROOT / "engine_patch").glob("nutcracker_ai-*.whl"))
+    wheel = wheels[0]
     version = wheel.name.split("-")[1]
     host_site = tmp_path / "host_site"
     dist_info = host_site / f"nutcracker_ai-{version}.dist-info"
@@ -340,7 +348,7 @@ def test_setup_installs_engine_into_its_own_venv(tmp_path):
     if "Nutcracker setup OK" not in p.stdout and ("anthropic" in p.stdout + p.stderr or "No matching" in p.stdout + p.stderr):
         pytest.skip("engine dependencies need network")
     assert "Nutcracker setup OK" in p.stdout, p.stdout + p.stderr
-    assert (tmp_path / "venv" / "bin" / "python").exists()
+    assert (tmp_path / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")).exists()
 
 
 # --- Claude knows the plugin; clients can diagnose it -------------------------------------------------------------
@@ -417,16 +425,16 @@ def test_savings_report_counts_shortened_output_and_restores(env, tmp_path):
     out = run_hook(env, bash_payload(big_log()))
     ref = out["hookSpecificOutput"]["updatedToolOutput"].split("stored as ")[1].split(".")[0]
     s = json.loads(_savings(env, "--json").split("\nReport: ")[0])
-    assert s["outputs_shortened"] == 1 and s["tokens_saved"] > 10_000 and s["reopen_pct"] == 0.0
-    assert s["usd_saved"]["opus"] > s["usd_saved"]["sonnet"] > s["usd_saved"]["haiku"] > 0
-    before = s["tokens_saved"]
+    assert s["outputs_shortened"] == 1 and s["estimated_net_tokens_removed"] > 10_000 and s["reopen_pct"] == 0.0
+    assert float(s["estimated_input_value_usd"]) > 0
+    before = s["estimated_net_tokens_removed"]
 
     mcp_session(env, [INIT, call(2, "grep_context", ref=ref, pattern="ERROR")])
     s = json.loads(_savings(env, "--json").split("\nReport: ")[0])
-    assert s["restore_calls"] == 1 and s["reopen_pct"] == 100.0 and 0 < s["tokens_saved"] < before
+    assert s["restore_calls"] == 1 and s["reopen_pct"] == 100.0 and 0 < s["estimated_net_tokens_removed"] < before
 
-    text = _savings(env, "--model", "opus")
-    assert text.startswith("Nutcracker savings: ~") and "Claude Opus 5.5" in text
+    text = _savings(env, "--input-rate", "4", "--html")
+    assert text.startswith("Nutcracker savings estimate") and "$4 per 1,000,000 tokens" in text
     report = (tmp_path / "savings-report.html").read_text(encoding="utf-8")
     assert "<title>Nutcracker savings</title>" in report and "Quality" in report and "Bash" in report
     # the ledger holds sizes only, never the output itself
@@ -434,8 +442,8 @@ def test_savings_report_counts_shortened_output_and_restores(env, tmp_path):
 
 
 def test_savings_report_with_nothing_yet(env, tmp_path):
-    text = _savings(env)
-    assert "nothing shortened yet" in text and (tmp_path / "savings-report.html").exists()
+    text = _savings(env, "--html")
+    assert "No output reductions recorded" in text and (tmp_path / "savings-report.html").exists()
 
 
 # --- cross-platform launch ----------------------------------------------------------------------------------------

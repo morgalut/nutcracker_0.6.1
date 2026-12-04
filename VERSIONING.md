@@ -4,7 +4,7 @@ Two components, versioned independently with [SemVer](https://semver.org):
 
 | Component | Version lives in | Tag | Release produces |
 |---|---|---|---|
-| **Plugin** (`nutcracker-claude-code/`) | both `plugin.json`, `.claude-plugin/marketplace.json`, README header, CHANGELOG | `plugin-vX.Y.Z` | GitHub Release with the plugin zip (`plugin-release.yml`) |
+| **Plugin** (`nutcracker-claude-code/`) | both `plugin.json`, `.claude-plugin/marketplace.json`, README header, CHANGELOG | `plugin-vX.Y.Z` | GitHub Release with the installer, plugin zip, and native engine wheels (`plugin-release.yml`) |
 | **Engine** (`nutcracker-engine-src/`) | `pyproject.toml` | `engine-vX.Y.Z` | wheels for 5 platforms on PyPI (`engine-release.yml`) |
 
 Never edit versions by hand: `tools/bump_version.py` changes every location at once, and
@@ -22,6 +22,11 @@ Never edit versions by hand: `tools/bump_version.py` changes every location at o
 Before 1.0.0, a minor bump may still contain breaking changes; say so in the CHANGELOG.
 
 ## Release checklist
+
+The public one-command installer requires a completed plugin release, not just a public repository.
+`plugin-wheels.yml` builds and tests Windows x64, macOS Intel/Apple Silicon, and Linux x64/ARM64. The plugin
+release waits for every target, packages all wheels into the zip, and attaches them separately for marketplace
+setup fallback. PyPI publication is independent; a public GitHub plugin release is sufficient for installation.
 
 1. Branch from `main`: `git switch -c release/plugin-vX.Y.Z`.
 2. `python tools/bump_version.py plugin X.Y.Z "title"` (or `engine`, or `patch|minor|major`).

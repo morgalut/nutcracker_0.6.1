@@ -1,223 +1,235 @@
 #!/usr/bin/env python3
-"""Savings report: how much context (and money) Nutcracker saved on this machine, and whether quality held.
+"""Report retained Nutcracker output reductions and their reference input-token value.
 
-Reads the savings ledger (sizes only, see nc_ledger.py), prints a summary and writes a self-contained HTML report
-(default ${NUTCRACKER_HOME:-~/.nutcracker}/savings-report.html). Standard library only; does not need the engine.
-
-    python3 nc_savings.py [--model sonnet|opus|haiku] [--days N] [--out FILE] [--json]
+Standard library only: this report also works when the engine is unavailable.
 """
 from __future__ import annotations
 
 import argparse
-import datetime as dt
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 import html
 import json
+import math
 import os
-import sys
-from collections import defaultdict
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import nc_ledger as ledger  # noqa: E402
 
-CHARS_PER_TOKEN = 4  # the usual rule of thumb for English text and code
-# Claude API list prices, USD per million input tokens (Anthropic first-party, 2026-11).
-PRICES = {
-    "opus": ("Claude Opus 5.5", 4.00),
-    "sonnet": ("Claude Sonnet 5.5", 2.00),
-    "haiku": ("Claude Haiku 5.5", 0.10),
-}
-# From docs/evidence/EVIDENCE.md: real Claude Code sessions, success checked by script, with vs without the plugin.
-EVIDENCE = {"runs": 21, "runs_same_success": 21, "cost_range": "-13.5% to +17%"}
+def rate_value(value: str) -> Decimal:
+    try:
+        rate = Decimal(value)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError("input rate must be a finite, non-negative USD amount") from None
+    if not rate.is_finite() or rate < 0:
+        raise argparse.ArgumentTypeError("input rate must be a finite, non-negative USD amount")
+    return rate
 
 
-def data_home() -> Path:
-    return Path(os.environ.get("NUTCRACKER_HOME", Path.home() / ".nutcracker"))
+def sizes(row: dict, *keys: str) -> bool:
+    return all(type(row.get(key)) is int and row[key] >= 0 for key in keys)
 
 
-def legacy_rows() -> list[dict]:
-    """Per-session stats written before the ledger existed (pruned after NUTCRACKER_RETENTION_DAYS)."""
-    out = []
+def summarize(home: Path, rate: Decimal, client: str = "all", days: int | None = None) -> dict:
+    result = {"sessions": 0, "outputs_shortened": 0, "original_chars": 0,
+              "replacement_chars": 0, "retrieval_chars": 0, "ignored_rows": 0, "unreadable_files": 0}
+    directory = home / "claude-code"
+
+    def rows(path: Path):
+        try:
+            with path.open(encoding="utf-8", errors="replace") as stream:
+                for line in stream:
+                    if not line.strip():
+                        continue
+                    try:
+                        row = json.loads(line)
+                        if not isinstance(row, dict):
+                            raise ValueError("not a log record")
+                    except ValueError:
+                        result["ignored_rows"] += 1
+                        continue
+                    yield row
+        except OSError:
+            result["unreadable_files"] += 1
+
+    def signature(row):
+        # Old ledger rows used eight-character session ids and sidecars had no event ids.
+        # Match their size/ref signatures by count, rather than discarding all legacy history.
+        return json.dumps([row.get(k) for k in ("event", "ref", "tool", "orig_chars", "gist_chars", "out_chars", "error")]
+                          + [str(row.get("session", ""))[:8]], sort_keys=True)
+
+    ledger_path = home / "savings.jsonl"
+    history = list(rows(ledger_path)) if ledger_path.exists() else []
+    result["coverage"] = "persistent ledger plus retained legacy logs" if history else "retained legacy logs"
+    recorded = Counter(signature(row) for row in history)
     for suffix, event in ((".stats.jsonl", "shrink"), (".mcp.jsonl", "restore")):
-        for p in (data_home() / "claude-code").glob(f"*{suffix}"):
-            mtime = int(p.stat().st_mtime)
-            for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                out.append({"ts": mtime, **row, "event": event, "session": p.name[:8]})
-    return out
+        for path in sorted(directory.glob(f"*{suffix}")):
+            session = path.name.removesuffix(suffix)
+            try:
+                modified = int(path.stat().st_mtime)
+            except OSError:
+                result["unreadable_files"] += 1
+                continue
+            for row in rows(path):
+                row = {"ts": modified, **row, "event": event, "session": session}
+                key = signature(row)
+                if recorded[key]:
+                    recorded[key] -= 1
+                else:
+                    history.append(row)
+
+    sessions, shrink_refs, restored_refs = set(), set(), set()
+    by_tool = defaultdict(lambda: {"outputs": 0, "original_chars": 0, "removed_chars": 0})
+    by_day = defaultdict(int)
+    cutoff = datetime.now(timezone.utc).timestamp() - days * 86400 if days else None
+    result.update(restore_calls=0, undated_rows=0)
+    for row in history:
+        session = str(row.get("session", ""))
+        integration = "codex" if session.startswith("codex-") else "claude"
+        if client != "all" and integration != client:
+            continue
+        ts = row.get("ts")
+        valid_time = type(ts) in (int, float) and math.isfinite(ts) and 0 <= ts < 253402300799
+        if cutoff is not None and (not valid_time or ts < cutoff):
+            if not valid_time:
+                result["undated_rows"] += 1
+            continue
+        day = datetime.fromtimestamp(ts, timezone.utc).date().isoformat() if valid_time else None
+        ref = row.get("ref") if isinstance(row.get("ref"), str) else None
+        if row.get("event") == "shrink" and sizes(row, "orig_chars", "gist_chars") and row["gist_chars"] < row["orig_chars"]:
+            result["outputs_shortened"] += 1
+            sessions.add(session)
+            result["original_chars"] += row["orig_chars"]
+            result["replacement_chars"] += row["gist_chars"]
+            removed = row["orig_chars"] - row["gist_chars"]
+            tool = str(row.get("tool") or "unknown")
+            by_tool[tool]["outputs"] += 1
+            by_tool[tool]["original_chars"] += row["orig_chars"]
+            by_tool[tool]["removed_chars"] += removed
+            if ref:
+                shrink_refs.add(ref)
+            if day:
+                by_day[day] += removed
+        elif row.get("event") == "restore" and sizes(row, "out_chars"):
+            result["restore_calls"] += 1
+            result["retrieval_chars"] += row["out_chars"]
+            if ref and not row.get("error"):
+                restored_refs.add(ref)
+            if day:
+                by_day[day] -= row["out_chars"]
+        else:
+            result["ignored_rows"] += 1
+
+    result["sessions"] = len(sessions)
+    result["outputs_reopened"] = len(shrink_refs & restored_refs)
+    result["reopen_pct"] = (100 * result["outputs_reopened"] / result["outputs_shortened"]
+                            if result["outputs_shortened"] else 0)
+    result["by_tool"] = dict(sorted(by_tool.items()))
+    result["by_day_net_tokens"] = {day: chars / 4 for day, chars in sorted(by_day.items())}
+
+    removed = result["original_chars"] - result["replacement_chars"]
+    tokens = Decimal(removed) / 4
+    result.update({"client": client, "data_home": str(home), "removed_chars": removed,
+                   "estimated_tokens_removed": float(tokens),
+                   "output_reduction_percent": (100 * removed / result["original_chars"]
+                                                if result["original_chars"] else 0),
+                   "input_usd_per_million": str(rate),
+                   "estimated_input_value_usd": str(tokens * rate / 1_000_000),
+                   "estimated_net_tokens_removed": float(tokens - Decimal(result["retrieval_chars"]) / 4),
+                   "estimated_net_input_value_usd": str((tokens - Decimal(result["retrieval_chars"]) / 4) * rate / 1_000_000),
+                   "estimate_basis": "raw output chars / 4, valued for one input pass",
+                   "is_measured_bill_savings": False})
+    return result
 
 
-def summarize(rows: list[dict], days: int | None = None) -> dict:
-    if days:
-        cutoff = dt.datetime.now().timestamp() - days * 86400
-        rows = [r for r in rows if r.get("ts", 0) >= cutoff]
-    shrinks = [r for r in rows if r.get("event") == "shrink"]
-    restores = [r for r in rows if r.get("event") == "restore" and not r.get("error")]
-    orig = sum(int(r.get("orig_chars", 0)) for r in shrinks)
-    gist = sum(int(r.get("gist_chars", 0)) for r in shrinks)
-    restored = sum(int(r.get("out_chars", 0)) for r in restores)
-    net_chars = max(0, orig - gist - restored)
-    by_tool: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
-    by_day: dict[str, int] = defaultdict(int)
-    for r in shrinks:
-        saved = int(r.get("orig_chars", 0)) - int(r.get("gist_chars", 0))
-        t = by_tool[r.get("tool") or "?"]
-        t[0] += 1
-        t[1] += int(r.get("orig_chars", 0))
-        t[2] += saved
-        by_day[dt.date.fromtimestamp(r.get("ts", 0)).isoformat()] += saved
-    for r in restores:
-        by_day[dt.date.fromtimestamp(r.get("ts", 0)).isoformat()] -= int(r.get("out_chars", 0))
-    refs_restored = {r.get("ref") for r in restores if r.get("ref")}
-    tokens = net_chars // CHARS_PER_TOKEN
-    return {
-        "outputs_shortened": len(shrinks),
-        "sessions": len({r.get("session") for r in shrinks}),
-        "tokens_before": orig // CHARS_PER_TOKEN,
-        "tokens_shown": gist // CHARS_PER_TOKEN,
-        "tokens_restored": restored // CHARS_PER_TOKEN,
-        "tokens_saved": tokens,
-        "reduction_pct": round(100 * net_chars / orig, 1) if orig else 0.0,
-        "restore_calls": len(restores),
-        "outputs_reopened": len(refs_restored),
-        "reopen_pct": round(100 * len(refs_restored) / len(shrinks), 1) if shrinks else 0.0,
-        "usd_saved": {k: round(tokens / 1e6 * price, 4) for k, (_, price) in PRICES.items()},
-        "by_tool": {k: {"outputs": v[0], "tokens_before": v[1] // CHARS_PER_TOKEN, "tokens_saved": v[2] // CHARS_PER_TOKEN}
-                    for k, v in sorted(by_tool.items(), key=lambda kv: -kv[1][2])},
-        "by_day": {k: max(0, v) // CHARS_PER_TOKEN for k, v in sorted(by_day.items())},
-        "first": min((r.get("ts", 0) for r in shrinks), default=None),
-        "last": max((r.get("ts", 0) for r in shrinks), default=None),
-    }
-
-
-def money(x: float) -> str:
-    return f"${x:,.2f}" if x >= 0.995 else f"${x:,.3f}" if x >= 0.0095 else f"${x:,.4f}"
-
-
-def text_report(s: dict, model: str) -> str:
-    name, _ = PRICES[model]
-    if not s["outputs_shortened"]:
-        return ("Nutcracker savings: nothing shortened yet. Outputs above ~4,000 tokens (long logs, test runs, big "
-                "greps) get summarized; run /nutcracker:doctor if you expected some.")
-    return (
-        f"Nutcracker savings: ~{s['tokens_saved']:,} tokens kept out of Claude's context "
-        f"({s['reduction_pct']}% of {s['tokens_before']:,}) across {s['outputs_shortened']:,} large outputs in "
-        f"{s['sessions']} sessions; at least {money(s['usd_saved'][model])} at {name} input prices. "
-        f"Quality check: Claude reopened {s['reopen_pct']}% of shortened outputs for more detail; full text is kept."
-    )
-
-
-def html_report(s: dict, model: str, generated: str) -> str:
-    e = html.escape
-    name, price = PRICES[model]
-    days = list(s["by_day"].items())[-30:]
-    peak = max((v for _, v in days), default=0) or 1
-    bars = "".join(
-        f'<div class="bar" title="{e(d)}: ~{v:,} tokens"><span style="height:{max(2, round(100 * v / peak))}%"></span>'
-        f"<i>{e(d[5:])}</i></div>" for d, v in days
-    ) or '<p class="muted">No days yet.</p>'
-    tools = "".join(
-        f"<tr><td>{e(t)}</td><td>{v['outputs']:,}</td><td>{v['tokens_before']:,}</td><td>{v['tokens_saved']:,}</td></tr>"
-        for t, v in s["by_tool"].items()
-    ) or '<tr><td colspan="4" class="muted">Nothing shortened yet.</td></tr>'
-    models = "".join(
-        f"<tr{' class=sel' if k == model else ''}><td>{e(n)}</td><td>${p:.2f}</td><td>{money(s['usd_saved'][k])}</td></tr>"
-        for k, (n, p) in PRICES.items()
-    )
-    span = ""
-    if s["first"]:
-        span = (f"{dt.date.fromtimestamp(s['first']).isoformat()} to {dt.date.fromtimestamp(s['last']).isoformat()}")
+def html_report(report: dict) -> str:
+    e = lambda value: html.escape(str(value), quote=True)
+    tools = "".join(f"<tr><td>{e(tool)}</td><td>{counts['outputs']:,}</td><td>{counts['removed_chars'] / 4:,.2f}</td></tr>"
+                    for tool, counts in report["by_tool"].items())
+    days = "".join(f"<tr><td>{e(day)}</td><td>{tokens:,.2f}</td></tr>"
+                   for day, tokens in report["by_day_net_tokens"].items())
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Nutcracker savings</title>
-<style>
-:root{{--bg:#fbfaf7;--card:#fff;--ink:#1d1d1b;--muted:#6b6a65;--line:#e6e3dc;--accent:#2f6f4f;--accent2:#d9ebe1}}
-@media (prefers-color-scheme:dark){{:root{{--bg:#151614;--card:#1f201d;--ink:#ecebe6;--muted:#a19f97;--line:#34352f;--accent:#7cc59d;--accent2:#24382c}}}}
-*{{box-sizing:border-box}}body{{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}}
-main{{max-width:960px;margin:0 auto;padding:28px 16px 48px}}h1{{font-size:26px;margin:0 0 4px}}h2{{font-size:17px;margin:32px 0 10px}}
-.muted{{color:var(--muted)}}.cards{{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:20px}}
-.card{{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}}
-.card b{{display:block;font-size:28px;font-variant-numeric:tabular-nums;color:var(--accent)}}.card span{{color:var(--muted);font-size:13px}}
-table{{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}}
-td,th{{padding:8px 12px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}}
-td:first-child,th:first-child{{text-align:left}}th{{font-size:12px;color:var(--muted);font-weight:600}}tr.sel td{{background:var(--accent2);font-weight:600}}
-.chart{{display:flex;align-items:flex-end;gap:4px;height:160px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 12px 28px;overflow-x:auto}}
-.bar{{flex:1 0 14px;height:100%;display:flex;flex-direction:column;justify-content:flex-end;position:relative}}
-.bar span{{display:block;background:var(--accent);border-radius:3px 3px 0 0}}.bar i{{position:absolute;bottom:-20px;left:0;font-size:10px;font-style:normal;color:var(--muted);white-space:nowrap}}
-ul{{padding-left:20px}}li{{margin:4px 0}}
-</style></head><body><main>
-<h1>Nutcracker savings</h1>
-<p class="muted">Generated {e(generated)}{(' · data ' + e(span)) if span else ''} · prices: {e(name)}, ${price:.2f} per million input tokens</p>
-<div class="cards">
-<div class="card"><b>~{s['tokens_saved']:,}</b><span>tokens kept out of Claude's context</span></div>
-<div class="card"><b>{money(s['usd_saved'][model])}</b><span>saved at least, at {e(name)} prices</span></div>
-<div class="card"><b>{s['reduction_pct']}%</b><span>smaller: {s['tokens_before']:,} tokens of output shown as {s['tokens_shown']:,}</span></div>
-<div class="card"><b>{s['reopen_pct']}%</b><span>of {s['outputs_shortened']:,} shortened outputs Claude reopened for detail</span></div>
-</div>
-
-<h2>Money saved, by model</h2>
-<table><tr><th>Model</th><th>Input $ / M tokens</th><th>Saved (at least)</th></tr>{models}</table>
-<p class="muted">Each saved token is counted once, at the input price. The real saving is usually larger: without
-Nutcracker the full output stays in the conversation and is re-read on every later turn. If you use a Claude
-subscription rather than the API, the same tokens count against your usage limits instead.</p>
-
-<h2>Quality: is Claude still getting what it needs?</h2>
-<ul>
-<li><b>Nothing is thrown away.</b> The full output is stored on this machine. Claude sees a summary that keeps the
-first lines, error lines and last lines. It can fetch any other line with <code>grep_context</code> or <code>restore_context</code>.</li>
-<li><b>Claude reopened {s['outputs_reopened']:,} of {s['outputs_shortened']:,} shortened outputs</b>
-({s['restore_calls']:,} lookups, ~{s['tokens_restored']:,} tokens brought back, already subtracted above). A low
-number means the summaries were enough. A high number means they weren't, so raise <code>NUTCRACKER_MIN_TOKENS</code>.</li>
-<li><b>Measured:</b> in {EVIDENCE['runs']} A/B runs of real Claude Code sessions, with each task's success checked by a
-script, the plugin got the same success rate as no plugin in {EVIDENCE['runs_same_success']} of {EVIDENCE['runs']}
-runs. The effect on total cost depended on the workload ({EVIDENCE['cost_range']}), so treat the dollar figure
-above as an estimate, not a bill.</li>
-<li><b>Bigger lever:</b> <code>/nutcracker:quick</code> runs routine requests on Haiku. That measured 8.9× cheaper
-than Sonnet, with 27/27 tasks still succeeding.</li>
-</ul>
-
-<h2>Tokens saved per day</h2>
-<div class="chart">{bars}</div>
-
-<h2>By tool</h2>
-<table><tr><th>Tool</th><th>Outputs shortened</th><th>Tokens before</th><th>Tokens saved</th></tr>{tools}</table>
-
-<h2>How this is computed</h2>
-<p class="muted">From <code>{e(str(ledger.path()))}</code>, which records sizes only and never content. Tokens are
-estimated as characters ÷ {CHARS_PER_TOKEN}. Saved = original output − the summary Claude saw − text Claude
-restored. The figures cover this machine only.</p>
-</main></body></html>
-"""
+<title>Nutcracker savings</title><style>
+body{{font:16px/1.6 system-ui,sans-serif;background:#faf9f6;color:#20251f;max-width:900px;margin:32px auto;padding:0 20px}}
+h1,h2{{line-height:1.25}}.cards{{display:flex;gap:16px;flex-wrap:wrap}}.card{{background:white;border:1px solid #ddd;padding:20px;border-radius:12px;flex:1}}
+strong{{color:#285d41}}table{{border-collapse:collapse;width:100%;background:white}}td,th{{padding:8px 12px;border-bottom:1px solid #ddd;text-align:left}}
+code{{overflow-wrap:anywhere}}.note{{color:#555}}@media(prefers-color-scheme:dark){{body{{background:#171c18;color:#eee}}.card,table{{background:#242d26}}strong{{color:#a4d5b2}}.note{{color:#ccc}}}}
+</style></head><body><h1>Nutcracker savings estimate</h1>
+<p class="note">{e(report['coverage'])}; client: {e(report['client'])}; optional model label: {e(report.get('model_label') or 'none')}.</p>
+<div class="cards"><div class="card"><strong>{report['estimated_tokens_removed']:,.2f}</strong><br>estimated tokens removed</div>
+<div class="card"><strong>${Decimal(report['estimated_input_value_usd']):,.6f} USD</strong><br>gross reference input value, one pass</div>
+<div class="card"><strong>${Decimal(report['estimated_net_input_value_usd']):,.6f} USD</strong><br>reference value after retrieval output</div></div>
+<p>{report['outputs_shortened']:,} shortened outputs across {report['sessions']:,} sessions.
+Reference rate: ${e(report['input_usd_per_million'])} per million input tokens; not a detected model price.</p>
+<h2>Quality signals: retrieval activity</h2><p>{report['outputs_reopened']:,} shortened outputs reopened
+({report['reopen_pct']:.1f}%), {report['restore_calls']:,} retrieval calls, {report['retrieval_chars']:,} chars added back.
+Reopen frequency does not establish task success or answer quality. Full output remains retrievable until session cleanup.</p>
+<h2>By tool</h2><table><tr><th>Tool</th><th>Outputs</th><th>Estimated tokens removed</th></tr>{tools}</table>
+<h2>By day (UTC)</h2><table><tr><th>Date</th><th>Estimated tokens removed minus retrieval</th></tr>{days}</table>
+<h2>How to read this estimate</h2><p>Characters divided by 4, valued for one input pass.
+This is not measured bill savings or a lower bound. Client truncation, caching, repeated turns, output costs,
+and changes in task behavior are not measured. Subscriptions do not provide cash refunds.
+Net estimates may be negative if retrieval output exceeds reductions. Mixed-model logs have no model attribution.</p>
+<p>Persistent size-only history is kept in <code>{e(Path(report['data_home']) / 'savings.jsonl')}</code>;
+it survives cleanup of stored text. Legacy history before that ledger existed is limited to retained logs.
+Legacy rows without timestamps use the log file modification time for date grouping.
+Skipped rows: {report['ignored_rows']}; unreadable files: {report['unreadable_files']}.</p></body></html>"""
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--model", choices=sorted(PRICES), default="sonnet", help="price the savings at this model")
-    ap.add_argument("--days", type=int, default=None, help="only the last N days")
-    ap.add_argument("--out", default=None, help="HTML file to write (default: NUTCRACKER_HOME/savings-report.html)")
-    ap.add_argument("--json", action="store_true", help="print the numbers as JSON instead of a sentence")
-    a = ap.parse_args(argv)
-    rows = ledger.rows() or legacy_rows()
-    s = summarize(rows, a.days)
-    out = Path(a.out) if a.out else data_home() / "savings-report.html"
-    try:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(html_report(s, a.model, dt.datetime.now().strftime("%Y-%m-%d %H:%M")), encoding="utf-8")
-        where = f"Report: {out}"
-    except OSError as exc:
-        where = f"(could not write the HTML report: {exc})"
-    for stream in (sys.stdout,):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--home", type=Path, default=Path(os.environ.get("NUTCRACKER_HOME", Path.home() / ".nutcracker")))
+    parser.add_argument("--client", choices=["all", "claude", "codex"], default="all")
+    parser.add_argument("--input-rate", type=rate_value,
+                        default=os.environ.get("NUTCRACKER_INPUT_USD_PER_MILLION", "3"),
+                        help="USD per million input tokens; default: reference rate 3, not a detected model price")
+    parser.add_argument("--json", action="store_true", help="print machine-readable totals")
+    parser.add_argument("--days", type=int, help="only records from the last N days")
+    parser.add_argument("--html", action="store_true", help="also write NUTCRACKER_HOME/savings-report.html")
+    parser.add_argument("--out", type=Path, help="write an HTML report to this path")
+    parser.add_argument("--model", choices=["sonnet", "opus", "haiku"], help="optional label only; use --input-rate to set a price")
+    args = parser.parse_args(argv)
+    if args.days is not None and args.days <= 0:
+        parser.error("--days must be positive")
+    report = summarize(args.home.expanduser().resolve(), args.input_rate, args.client, args.days)
+    report["model_label"] = args.model
+    if args.html or args.out:
+        out = args.out.expanduser().resolve() if args.out else Path(report["data_home"]) / "savings-report.html"
         try:
-            stream.reconfigure(encoding="utf-8", errors="replace")
-        except (AttributeError, ValueError):
-            pass
-    print(json.dumps(s, indent=1) if a.json else text_report(s, a.model))
-    print(where)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(html_report(report), encoding="utf-8")
+        except OSError as error:
+            parser.exit(1, f"Cannot write HTML report: {error}\n")
+        report["html_report"] = str(out)
+    if args.json:
+        print(json.dumps(report, indent=2))
+        return 0
+    print(f"Nutcracker savings estimate ({report['coverage']})")
+    print(f"Clients: {args.client} | Sessions: {report['sessions']:,} | Outputs shortened: {report['outputs_shortened']:,}")
+    print(f"Estimated tokens removed: {report['estimated_tokens_removed']:,.2f}")
+    print(f"Raw output reduction: {report['output_reduction_percent']:.1f}%")
+    print(f"Estimated input value removed (one pass): ${Decimal(report['estimated_input_value_usd']):,.6f} USD")
+    print(f"Reference input rate: ${args.input_rate:f} per 1,000,000 tokens (override with --input-rate)")
+    if args.model:
+        print(f"Model label: {args.model} (price is set only by --input-rate or its environment default)")
+    print(f"Retrieval output added back: {report['retrieval_chars']:,} chars (excluded from the dollar estimate)")
+    print(f"Estimated input value after retrieval output: ${Decimal(report['estimated_net_input_value_usd']):,.6f} USD")
+    print(f"Retrieval activity: {report['outputs_reopened']} outputs reopened ({report['reopen_pct']:.1f}%); not a measure of task quality")
+    if not report["outputs_shortened"]:
+        print("No output reductions recorded. Run a verbose command with Nutcracker enabled, then try again.")
+    if report["ignored_rows"] or report["unreadable_files"]:
+        print(f"Incomplete data: {report['ignored_rows']} invalid rows skipped; {report['unreadable_files']} files unreadable.")
+    print("This is a reference estimate, not measured bill savings or a detected model price.")
+    print("Assumes 4 chars/token; excludes caching, repeated turns, retrieval costs, and output costs.")
+    print("Raw output reduction may differ from provider-billed tokens because clients also truncate output.")
+    print("Subscriptions are not cash refunds. Persistent size-only history survives session cleanup;")
+    print("older history is limited to retained legacy logs, so this is not a lifetime total before the ledger existed.")
+    print(f"Data: {report['data_home']}")
+    if report.get("html_report"):
+        print(f"Report: {report['html_report']}")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())

@@ -96,7 +96,7 @@ def test_setup_rejects_an_installed_engine_without_outputs(tmp_path):
     for module in (source / "__init__.py", outputs / "__init__.py",
                    outputs / "processing.py", outputs / "store.py"):
         module.touch()
-    env = dict(os.environ, NUTCRACKER_HOME=str(home), PYTHONPATH=str(source.parent))
+    env = dict(os.environ, NUTCRACKER_HOME=str(home), PYTHONPATH=str(source.parent), PIP_NO_INDEX="1")
     result = subprocess.run([sys.executable, str(ROOT / "scripts" / "setup.py")],
                             capture_output=True, text=True, env=env, timeout=30)
     assert result.returncode == 1, result.stdout + result.stderr

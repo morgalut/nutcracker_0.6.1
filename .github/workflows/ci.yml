@@ -10,6 +10,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plugin-platforms:
+    uses: ./.github/workflows/plugin-wheels.yml
+    with: { macos_optional: true }
   repo-checks:
     runs-on: ubuntu-latest
     steps:
@@ -67,6 +70,7 @@ jobs:
     continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
     timeout-minutes: 30
     defaults: { run: { shell: bash } }   # Git Bash on Windows, as Claude Code uses for hooks
+    env: { PYTHONUTF8: '1' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
