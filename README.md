@@ -27,6 +27,7 @@ numbers.
 
 All numbers: [`docs/evidence/EVIDENCE.md`](docs/evidence/EVIDENCE.md) (generated from raw data; CI fails if stale).
 What it means for the product: [`docs/feasibility/FEASIBILITY_REPORT.md`](docs/feasibility/FEASIBILITY_REPORT.md).
+Every part of the project explained, with the reasons: [`docs/report/PROJECT_REPORT.md`](docs/report/PROJECT_REPORT.md).
 
 ## Install (Claude Code and Codex, Windows/macOS/Linux)
 
@@ -91,6 +92,25 @@ commands run through its wrapper; other Codex tool outputs are not intercepted. 
 /nutcracker:setup
 ```
 Details, settings and how it works: [`nutcracker-claude-code/README.md`](nutcracker-claude-code/README.md).
+
+## Repository layout
+
+```
+.claude-plugin/marketplace.json   Claude Code marketplace (points at nutcracker-claude-code/)
+nutcracker-claude-code/           the plugin: hooks, MCP server, /nutcracker:quick, /nutcracker:setup
+  ab/                             A/B harness, task suites, pre-registrations (PREREG_*.md)
+  ab_results/                     raw data of every run (results.jsonl, streams, reports)
+nutcracker-engine-src/            the context engine: Rust core + Python API (PyPI: nutcracker-ai)
+docs/
+  evidence/EVIDENCE.md            generated evidence index (tools/evidence.py)
+  feasibility/                    feasibility report
+  presentations/                  one deck per release tag (Marp Markdown)
+  report/                         full project report (every part, and why) + generated code index
+tools/                            check_release.py · bump_version.py · evidence.py · cases.py · make_proof_pdf.py · project_index.py
+build.sh                          full local build: tests, checks, zip
+VERSIONING.md                     versions, tags, release checklist
+.github/workflows/                ci · plugin-release · engine-release
+```
 
 ## Build, test, release
 

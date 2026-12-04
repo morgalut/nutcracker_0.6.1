@@ -1,6 +1,10 @@
 {
   "name": "nutcracker",
+<<<<<<< HEAD
   "version": "0.8.0",
+=======
+  "version": "0.7.1",
+>>>>>>> release/plugin-v0.7.0
   "description": "Saves Claude Code context: large tool output is stored by Nutcracker and replaced with a gist; Claude can grep, search or restore the full text on demand.",
   "author": { "name": "Nutcracker" },
   "license": "MIT"

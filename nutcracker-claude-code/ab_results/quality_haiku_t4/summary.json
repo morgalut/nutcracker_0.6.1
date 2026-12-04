@@ -1,0 +1,173 @@
+{
+  "meta": {
+    "model": "haiku",
+    "suite": "quality",
+    "reps": 8,
+    "first_rep": 120,
+    "tasks": [
+      "quality_root_cause",
+      "quality_build_root",
+      "quality_regression"
+    ],
+    "claude_version": "2.1.325 (Claude Code)",
+    "plugin_version": "0.7.0",
+    "arms": {
+      "B": "/home/mor/Desktop/Nutcracker/nutcracker-claude-code"
+    },
+    "max_turns": 4,
+    "permission_mode": "acceptEdits",
+    "isolate": true,
+    "started": "2026-11-18T21:28:10",
+    "verdict_rule": "Aggregate results.jsonl into a paired A/B report (Markdown + JSON) with a pre-stated verdict rule.\n\nPairs: the same task and seed run once without the plugin (A) and once with it (B).\nVerdict (stated before any data):\n  PASS          valid pairs >= MIN_PAIRS, cost change 95% CI entirely below 0, and B loses at most\n                NONINF_MARGIN more pairs than it wins on task success (non-inferiority)\n  FAIL          the CI is entirely above 0, or B loses more than NONINF_MARGIN extra pairs on success\n  INCONCLUSIVE  anything else (too few pairs, CI crosses 0)",
+    "total_budget_usd": 1.0
+  },
+  "runs": 48,
+  "invalid_runs": [],
+  "pairs": 24,
+  "metrics": {
+    "cost_usd": {
+      "A_total": 0.10160572000000001,
+      "B_total": 0.11108206,
+      "change_pct": 9.32658122003366,
+      "mean_diff": 0.00039484749999999983,
+      "ci95": [
+        2.538249999999962e-05,
+        0.0008568816666666665
+      ],
+      "pct_ci95": [
+        0.5995528598193003,
+        20.240159707544016
+      ]
+    },
+    "all_input_tokens": {
+      "A_total": 2099807,
+      "B_total": 2256600,
+      "change_pct": 7.4670195879907055,
+      "mean_diff": 6533.041666666667,
+      "ci95": [
+        2322.375,
+        12063.375
+      ],
+      "pct_ci95": [
+        2.654386807930443,
+        13.787981466868146
+      ]
+    },
+    "cache_read_tokens": {
+      "A_total": 1757092,
+      "B_total": 1870646,
+      "change_pct": 6.462609812121392,
+      "mean_diff": 4731.416666666667,
+      "ci95": [
+        2013.25,
+        8223.083333333334
+      ],
+      "pct_ci95": [
+        2.749884468200868,
+        11.23185353982603
+      ]
+    },
+    "output_tokens": {
+      "A_total": 31022,
+      "B_total": 30408,
+      "change_pct": -1.9792405389723422,
+      "mean_diff": -25.583333333333332,
+      "ci95": [
+        -142.125,
+        89.375
+      ],
+      "pct_ci95": [
+        -10.995422603313779,
+        6.9144478112307395
+      ]
+    },
+    "peak_context": {
+      "A_total": 597595,
+      "B_total": 640834,
+      "change_pct": 7.235502305072834,
+      "mean_diff": 1801.625,
+      "ci95": [
+        129.5,
+        3925.7916666666665
+      ],
+      "pct_ci95": [
+        0.5200846727298588,
+        15.766363507057454
+      ]
+    },
+    "turns": {
+      "A_total": 119,
+      "B_total": 112,
+      "change_pct": -5.88235294117647,
+      "mean_diff": -0.2916666666666667,
+      "ci95": [
+        -0.4583333333333333,
+        -0.125
+      ],
+      "pct_ci95": [
+        -9.243697478991598,
+        -2.5210084033613445
+      ]
+    }
+  },
+  "tasks": {
+    "quality_build_root": {
+      "pairs": 8,
+      "A_ok": 3,
+      "B_ok": 3,
+      "cost_change_pct": 9.977341988857054,
+      "input_change_pct": 4.689083204111222,
+      "B_restore_calls": 3,
+      "B_shrunk": 3,
+      "B_saved_chars": 289380,
+      "B_hook_events": 3,
+      "B_deltas": 0,
+      "A_agents": 0,
+      "B_agents": 0,
+      "A_turns": 39,
+      "B_turns": 39
+    },
+    "quality_regression": {
+      "pairs": 8,
+      "A_ok": 0,
+      "B_ok": 0,
+      "cost_change_pct": 1.3169441294211441,
+      "input_change_pct": 0.13253634809346462,
+      "B_restore_calls": 0,
+      "B_shrunk": 5,
+      "B_saved_chars": 1902662,
+      "B_hook_events": 5,
+      "B_deltas": 0,
+      "A_agents": 0,
+      "B_agents": 0,
+      "A_turns": 40,
+      "B_turns": 40
+    },
+    "quality_root_cause": {
+      "pairs": 8,
+      "A_ok": 2,
+      "B_ok": 8,
+      "cost_change_pct": 15.775841876722943,
+      "input_change_pct": 17.33010863531837,
+      "B_restore_calls": 0,
+      "B_shrunk": 6,
+      "B_saved_chars": 8720828,
+      "B_hook_events": 6,
+      "B_deltas": 0,
+      "A_agents": 0,
+      "B_agents": 0,
+      "A_turns": 40,
+      "B_turns": 33
+    }
+  },
+  "success": {
+    "A": 5,
+    "B": 11,
+    "A_only": 1,
+    "B_only": 7
+  },
+  "hook_events": 14,
+  "replacements_seen": 14,
+  "verdict": "FAIL",
+  "verdict_reason": "cost CI entirely above 0 (the plugin costs more)"
+}

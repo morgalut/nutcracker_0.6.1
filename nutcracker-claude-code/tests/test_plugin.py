@@ -74,6 +74,59 @@ def test_output_over_engine_entry_limit_is_stored_in_parts(env, tmp_path):
     assert f"[{ref} lines 44999-45000 of 45000]" in r[1]["result"]["content"][0]["text"]
 
 
+def test_search_hit_in_a_later_part_names_the_whole_output(env, tmp_path):
+    # A search hit can land in a continuation part of a split output; its ref must restore the whole output.
+    lines = [f"2026-11-15 INFO svc-{i % 9} request id={i} took {i % 90}ms status=200" for i in range(45000)]
+    lines[44000] = "2026-11-15 ERROR svc-4 quokkafailure in settlement batch zebrafinch"
+    out = run_hook(env, {**bash_payload("\n".join(lines)), "tool_input": {"command": "dump all"}})
+    ref = out["hookSpecificOutput"]["updatedToolOutput"].split("Full output stored as ")[1].split(".\n")[0]
+    parts = json.loads((tmp_path / "claude-code" / f"{SID}.parts.json").read_text())[ref.split(":")[2]]
+    assert len(parts) == 3
+    r = mcp_session(env, [call(1, "search_context", query="quokkafailure zebrafinch")])
+    text = r[0]["result"]["content"][0]["text"]
+    assert ref in text, text
+    assert all(f"nc:{ref.split(':')[1]}:{p}  " not in text for p in parts[1:]), text
+    r = mcp_session(env, [call(2, "restore_context", ref=f"nc:{ref.split(':')[1]}:{parts[2]}", start_line=1, end_line=1)])
+    assert "of 45000]" in r[0]["result"]["content"][0]["text"]  # even a part's own id restores the whole output
+
+
+def test_mcp_server_reports_the_plugin_version(env):
+    version = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())["version"]
+    r = mcp_session(env, [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}])
+    assert r[0]["result"]["serverInfo"] == {"name": "nutcracker", "version": version}
+
+
+PROBE = """
+import os, sys
+fd = os.open(sys.argv[1], os.O_RDWR)
+if os.name == "nt":
+    import msvcrt
+    try:
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1); print("free")
+    except OSError:
+        print("held")
+else:
+    import fcntl
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); print("free")
+    except OSError:
+        print("held")
+"""
+
+
+def test_lock_is_exclusive_and_released(tmp_path, monkeypatch):
+    monkeypatch.setenv("NUTCRACKER_HOME", str(tmp_path))
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import nc_store
+
+    path = nc_store.session_path(SID)
+    lock = str(path.with_suffix(".lock"))
+    probe = lambda: subprocess.run([sys.executable, "-c", PROBE, lock], capture_output=True, text=True, timeout=30).stdout.strip()  # noqa: E731
+    with nc_store.locked(path):
+        assert probe() == "held"  # another process cannot take it while we hold it
+    assert probe() == "free"  # released on exit
+
+
 def test_split_parts_roundtrip():
     sys.path.insert(0, str(ROOT / "scripts"))
     import nc_store

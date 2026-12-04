@@ -2,7 +2,7 @@
 
 Framework-independent context management. Rust workspace; planned PyO3 Python SDK.
 
-## Status (see `docs/implementation/REVISION_1.md` for evidence and limits)
+## Status (milestone and revision notes are in git history)
 
 Implemented and verified with `cargo` (107 tests): typed UUIDv7 ids and scope/actor primitives,
 frozen digest profile, immutable linear versions, an in-memory transactional repository with
@@ -24,5 +24,5 @@ cargo clippy --workspace --all-targets -- -D warnings
 Requires Rust >= 1.89 (`context-audit` uses `File::try_lock`).
 
 ## Docs
-`docs/implementation/` milestone records, `REVISION_1.md`, `GATES.md` (design-test traceability);
+Milestone records (M0–M5, REVISION_1–9, GATES) were removed from the tree on 2026-11-18; read them in git history.
 `docs/contracts/` canonicalization and security.

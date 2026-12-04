@@ -181,6 +181,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--resume", action="store_true", help="skip (task, rep, arm) already in results.jsonl")
     ap.add_argument("--keep", action="store_true", help="keep fixture dirs for inspection")
+    ap.add_argument("--only-arm", default=None, help="run a single arm (e.g. A for a baseline-difficulty pilot that never sees the plugin)")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     _spent.update(usd=0.0, inflight=0)  # per run, never carried over between calls
@@ -199,13 +200,13 @@ def main(argv=None) -> int:
     plan = []
     for rep in range(a.first_rep, a.first_rep + a.reps):
         for i, t in enumerate(tasks):
-            names = ["A", *plugin_arms(a)]
+            names = [a.only_arm] if a.only_arm else ["A", *plugin_arms(a)]
             k = (rep + i) % len(names)
             arms = names[k:] + names[:k]  # rotate the order against drift
             plan += [(t, rep, arm) for arm in arms]
 
     out = a.out or Path("ab_runs") / datetime.now().strftime("%Y%m%d-%H%M%S")
-    print(f"{len(plan)} sessions: {len(tasks)} tasks x {a.reps} reps x {1 + len(plugin_arms(a))} arms; model={a.model}; out={out}")
+    print(f"{len(plan)} sessions: {len(tasks)} tasks x {a.reps} reps x {1 if a.only_arm else 1 + len(plugin_arms(a))} arms; model={a.model}; out={out}")
     if a.dry_run:
         print("example command (B):", " ".join(build_cmd(a, "B", "<prompt>")))
         for t, rep, arm in plan[:6]:

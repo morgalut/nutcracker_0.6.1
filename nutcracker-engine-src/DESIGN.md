@@ -2200,7 +2200,7 @@ Each stage's inspection panel exposes: expected outcome, observed output, pass/f
 
 # Addendum v0.8 — Research-informed context management and the Python library (2026-10-27)
 
-Status: **implemented and verified** for the items marked (built). Evidence: `docs/implementation/REVISION_2.md`.
+Status: **implemented and verified** for the items marked (built). Evidence: REVISION_2 (in git history).
 Research basis: `docs/research/context-management-landscape.md` (Anthropic, Gemini, OpenAI/xAI, LangGraph, failure-mode literature).
 
 ## 71. Product goal (restated)
@@ -2294,7 +2294,7 @@ budgeted selection (deterministic, importance/recency) and M9 (Python) first; re
 
 # Addendum v0.9 — Libraries, provider adapters and measured Rust/Python split (2026-10-27)
 
-Builds on v0.8 (§71–78). Evidence: `docs/implementation/REVISION_3.md`. Library survey and provider facts: `docs/research/libraries-and-provider-allowances.md`.
+Builds on v0.8 (§71–78). Evidence: REVISION_3 (in git history). Library survey and provider facts: `docs/research/libraries-and-provider-allowances.md`.
 
 ## 79. Principle: zero required dependencies, optional bridges
 
@@ -2343,7 +2343,7 @@ Requested by the user, implemented as follows. Anthropic and Google SDKs are **d
 `ModelProfile` (window, max output, min cache tokens, tokenizer, exactness, safety scale, provider) drives defaults for budget, token counting and request shape. Approximate counts are flagged to the Rust core (`approx`) so the report cannot claim exactness. `check()` and `calibrate()` replace the earlier advice to hard-code `scale=1.3`.
 
 ## 87. Async and performance
-The core releases the GIL for every heavy call; `AsyncNutCracker` runs them in worker threads. `View` is lazy (JSON → objects only when read, explain text rendered on demand and capped at 200 rows per section). `add_many` is one lock and one JSON hop with tokens counted in parallel (rayon). Measured numbers: `docs/implementation/REVISION_4.md`. Rust-side micro-optimizations (Fx hashing, planner fast path) gave only ~7%; the gains are on the Python boundary.
+The core releases the GIL for every heavy call; `AsyncNutCracker` runs them in worker threads. `View` is lazy (JSON → objects only when read, explain text rendered on demand and capped at 200 rows per section). `add_many` is one lock and one JSON hop with tokens counted in parallel (rayon). Measured numbers: REVISION_4 (in git history). Rust-side micro-optimizations (Fx hashing, planner fast path) gave only ~7%; the gains are on the Python boundary.
 
 ---
 # Addendum v1.1 — Audit response (Revision 5)
