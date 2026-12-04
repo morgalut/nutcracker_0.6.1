@@ -39,7 +39,7 @@ jobs:
         include:
           - { os: ubuntu-latest, target: x86_64 }
           - { os: ubuntu-24.04-arm, target: aarch64 }
-          - { os: macos-14, target: aarch64 }
+          - { os: macos-latest, target: aarch64 }
           - { os: macos-15-intel, target: x86_64 }
           - { os: windows-latest, target: x64 }
     runs-on: ${{ matrix.os }}
@@ -87,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-14, macos-15-intel, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
         python: ["3.10", "3.12", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:
