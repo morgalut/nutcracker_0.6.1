@@ -491,3 +491,19 @@ def test_mcp_relaunches_when_system_engine_is_too_old(env, tmp_path):
     p = subprocess.run([str(bare_py), str(MCP)], input=lines, capture_output=True, text=True, encoding="utf-8", env=e, timeout=60)
     replies = [json.loads(l) for l in p.stdout.splitlines()]
     assert "frobnicate" in replies[1]["result"]["content"][0]["text"], p.stdout + p.stderr
+
+
+def test_search_hit_in_a_later_part_names_the_whole_output(env, tmp_path):
+    # A search hit can land in a continuation part of a split output; its ref must restore the whole output.
+    lines = [f"2026-11-15 INFO svc-{i % 9} request id={i} took {i % 90}ms status=200" for i in range(45000)]
+    lines[44000] = "2026-11-15 ERROR svc-4 quokkafailure in settlement batch zebrafinch"
+    out = run_hook(env, {**bash_payload("\n".join(lines)), "tool_input": {"command": "dump all"}})
+    ref = out["hookSpecificOutput"]["updatedToolOutput"].split("Full output stored as ")[1].split(".\n")[0]
+    parts = json.loads((tmp_path / "claude-code" / f"{SID}.parts.json").read_text())[ref.split(":")[2]]
+    assert len(parts) == 3
+    r = mcp_session(env, [call(1, "search_context", query="quokkafailure zebrafinch")])
+    text = r[0]["result"]["content"][0]["text"]
+    assert ref in text, text
+    assert all(f"nc:{ref.split(':')[1]}:{p}  " not in text for p in parts[1:]), text
+    r = mcp_session(env, [call(2, "restore_context", ref=f"nc:{ref.split(':')[1]}:{parts[2]}", start_line=1, end_line=1)])
+    assert "of 45000]" in r[0]["result"]["content"][0]["text"]  # even a part's own id restores the whole output

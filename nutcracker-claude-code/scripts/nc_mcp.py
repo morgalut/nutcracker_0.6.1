@@ -144,7 +144,7 @@ def engine_for(path):
 def stored_text(ref: str) -> str:
     path, entry_id = store.parse_ref(ref)
     with store.locked(path):
-        return store.checked_restore(engine_for(path), path, entry_id)
+        return store.checked_restore(engine_for(path), path, store.owner_id(path, entry_id))
 
 
 def cap(text: str) -> str:
@@ -197,11 +197,15 @@ def search_context(args: dict) -> str:
     ctx = engine_for(path)
     hits = ctx.search(args["query"], int(args.get("limit") or 5))
     prefix = path.stem[:8]
-    rows = []
+    rows, seen = [], set()
     for h in hits:
         if h.kind != "tool_result":
             continue
-        rows.append(f"nc:{prefix}:{h.id}  [{h.tool_name}]  {h.snippet[:200]}")
+        eid = store.owner_id(path, h.id)  # a hit in part 3 of a split output names the whole output
+        if eid in seen:
+            continue
+        seen.add(eid)
+        rows.append(f"nc:{prefix}:{eid}  [{h.tool_name}]  {h.snippet[:200]}")
     return "\n".join(rows) or "no matches"
 
 

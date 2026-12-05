@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the public Nutcracker release for Claude Code and/or Codex. Python 3.10+, no build tools."""
+"""Install the public Nutcracker release for Claude Code, Codex, or OpenCode. Python 3.10+, no build tools."""
 from __future__ import annotations
 
 import argparse
@@ -119,19 +119,19 @@ def install_codex(plugin: Path, cli: str, py: Path, home: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client", choices=["auto", "both", "claude", "codex"], default="auto",
+    parser.add_argument("--client", choices=["auto", "both", "claude", "codex", "opencode"], default="auto",
                         help="default: configure every installed client")
     parser.add_argument("--version", help="install a specific public plugin release")
     parser.add_argument("--source", type=Path, help="use a local plugin directory instead of downloading")
     args = parser.parse_args(argv)
     if sys.version_info < (3, 10):
         parser.error("Python 3.10 or newer is required")
-    clients = {name: shutil.which(name) for name in ("claude", "codex")}
-    selected = [name for name in clients if args.client in ("auto", "both", name)
+    clients = {name: shutil.which(name) for name in ("claude", "codex", "opencode")}
+    selected = [name for name in clients if (args.client in ("auto", name) or (args.client == "both" and name != "opencode"))
                 and (clients[name] or args.client != "auto")]
     missing = [name for name in selected if not clients[name]]
     if missing or not selected:
-        parser.error("Install the requested client CLI first: " + ", ".join(missing or ["claude or codex"]))
+        parser.error("Install the requested client CLI first: " + ", ".join(missing or ["claude, codex, or opencode"]))
     if "claude" in selected and not shutil.which("sh"):
         parser.error("Claude Code's Nutcracker hooks need sh (on Windows, install Git for Windows and add Git Bash to PATH)")
     home = Path(os.environ.get("NUTCRACKER_HOME", Path.home() / ".nutcracker")).expanduser().resolve()
@@ -142,6 +142,9 @@ def main(argv: list[str] | None = None) -> int:
         py = home / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         if "claude" in selected:
             install_claude(plugin, clients["claude"], home)
+        if "opencode" in selected:
+            run(clients["opencode"], "mcp", "add", "nutcracker", "--global", "--env", f"NUTCRACKER_HOME={home}",
+                "--", str(py), "-X", "utf8", str(plugin / "scripts/nc_mcp.py"))
         if "codex" in selected:
             install_codex(plugin, clients["codex"], py, home)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:

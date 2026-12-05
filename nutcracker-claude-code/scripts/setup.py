@@ -154,19 +154,22 @@ def main() -> int:
         venv.EnvBuilder(with_pip=True, clear=False).create(vdir)
     # Ignore PYTHONPATH for both pip and the import check so setup only sees the target venv.
     print("installing the engine (nutcracker-ai) ...", flush=True)
-    if not install_engine(py):
-        print(f"Nutcracker setup FAILED: no usable prebuilt engine for {sys.platform}/{platform.machine()} "
-              f"with Python {sys.version.split()[0]}. Check network access and the plugin's GitHub release assets. "
-              "Python 3.10+ is required; supported release targets are Windows x64, macOS Intel/Apple Silicon, "
-              "and Linux x64/ARM64. See the README, section 'Install'.")
-        return 1
+    installed = install_engine(py)
     check = check_engine(py)
+    if installed and check.returncode and install_engine(py, force=True):
+        check = check_engine(py)
     if check.returncode:
-        # Older wheels can have the same version as the bundled wheel.
-        if install_engine(py, force=True):
-            check = check_engine(py)
-    if check.returncode != 0:
-        print("Nutcracker setup FAILED: installed, but the engine does not import or is too old for this plugin:\n"
+        # A source checkout may precede published wheels for this platform.
+        engine = PLUGIN_ROOT.parent / "nutcracker-engine-src"
+        if (engine / "pyproject.toml").is_file() and shutil.which("cargo"):
+            print("building the engine from the local Rust source ...", flush=True)
+            result = subprocess.run([str(py), "-I", "-m", "pip", "install", "--force-reinstall", str(engine)])
+            if result.returncode == 0:
+                check = check_engine(py)
+    if check.returncode:
+        reason = "installed, but the engine does not import or is too old" if installed else "no compatible engine"
+        print(f"Nutcracker setup FAILED: {reason} for {sys.platform}/{platform.machine()}. "
+              "Install a compatible wheel or rerun from a checkout with the Rust toolchain installed.\n"
               + check.stderr.strip()[-800:])
         return 1
     # Stable report path for terminal users, independent of plugin cache/release directories.

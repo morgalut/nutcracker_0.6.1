@@ -28,6 +28,20 @@ numbers.
 All numbers: [`docs/evidence/EVIDENCE.md`](docs/evidence/EVIDENCE.md) (generated from raw data; CI fails if stale).
 What it means for the product: [`docs/feasibility/FEASIBILITY_REPORT.md`](docs/feasibility/FEASIBILITY_REPORT.md).
 
+## Install the MCP server for OpenCode
+
+With Python 3.10+ and the OpenCode v2 CLI installed, run these commands from the repository root:
+
+```sh
+python3 install.py --client opencode --source nutcracker-claude-code
+opencode mcp list
+```
+
+On Windows use `py -3` instead of `python3`. Look for `nutcracker` with status `connected`.
+The installer registers the interpreter and server paths for this computer. Keep the checkout in place,
+because the server runs from it; rerun the command if you move it. The checkout includes a
+Linux x64 wheel. Other platforms need a compatible engine wheel or a local source build with Rust and Cargo on PATH.
+
 ## Install (Claude Code and Codex, Windows/macOS/Linux)
 
 1. Install [Python](https://www.python.org/downloads/) 3.10+ and either

@@ -151,3 +151,27 @@ def test_download_rejects_archive_paths_outside_plugin(tmp_path, monkeypatch, fi
     monkeypatch.setattr(installer.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(archive.getvalue()))
     with pytest.raises(ValueError, match="archive path"):
         installer.download_plugin(tmp_path, "1.0.0")
+
+
+def test_opencode_registration_starts_mcp_from_another_directory(tmp_path, monkeypatch):
+    native_wheel()
+    installer = load_module("opencode_installer", PLUGIN.parent / "install.py")
+    home = tmp_path / "Nutcracker home"
+    monkeypatch.setenv("NUTCRACKER_HOME", str(home))
+    monkeypatch.setenv("PIP_NO_INDEX", "1")
+    monkeypatch.setattr(installer.shutil, "which", lambda name: name if name == "opencode" else None)
+    registered = []
+
+    def run(*args, **kwargs):
+        if args[0] == "opencode":
+            registered.append(args)
+        else:
+            subprocess.run(args, check=True, **kwargs)
+
+    monkeypatch.setattr(installer, "run", run)
+    assert installer.main(["--source", str(PLUGIN)]) == 0
+    command, = registered
+    assert command[:8] == ("opencode", "mcp", "add", "nutcracker", "--global", "--env", f"NUTCRACKER_HOME={home}", "--")
+    response = subprocess.run(command[8:], cwd=tmp_path, check=True, capture_output=True, text=True,
+                              input='{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n')
+    assert "restore_context" in [tool["name"] for tool in json.loads(response.stdout)["result"]["tools"]]

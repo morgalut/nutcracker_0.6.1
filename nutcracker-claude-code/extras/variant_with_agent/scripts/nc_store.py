@@ -32,3 +32,12 @@ def __getattr__(name):
         raise AttributeError(name)
     store, capture = load()
     return capture if name == "capture" else getattr(store, name)
+
+
+def owner_id(path, entry_id):
+    """Map a continuation hit to the output ref, including with older bundled wheels."""
+    store, _ = load()
+    for first, parts in store._load_parts(path).items():
+        if entry_id in parts:
+            return int(first)
+    return entry_id
